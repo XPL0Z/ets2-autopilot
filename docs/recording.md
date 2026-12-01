@@ -1,0 +1,85 @@
+# Recording your own driving data
+
+`record.py` records ETS2 sessions in the same format as [`ryangowe/ets2-dataset`](https://huggingface.co/datasets/ryangowe/ets2-dataset), so `prepare.py` reads them without changes. On top of the driver's view, it can record three extra cameras that cover **360° around the truck**. The player's screen looks exactly as usual while this happens.
+
+```
+ Real screen (what you see)          Virtual screen (never displayed)
+┌──────────────────────────┐  ┌─────────────────┬─────────────────┐
+│                          │  │      front      │                 │
+│           main           │  │  -60° … +60°    │     (empty)     │
+│   your usual view, any   │  ├─────────────────┼─────────────────┤
+│         camera           │  │      left       │      right      │
+│                          │  │  +60° … +180°   │  -60° … -180°   │
+└──────────────────────────┘  └─────────────────┴─────────────────┘
+        1920×1080                    3 views of 960×540, 120° each
+```
+
+- `front` shows the road ahead with no cabin, wheel or head movement in the way.
+- `left` and `right` show crossing traffic at junctions and the blind spots.
+
+## How it works
+
+ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures the whole desktop and cuts it into views as described in `layout.json`.
+
+## Setup (Windows, once)
+
+1. **Telemetry plugin.** Install [`scs-telemetry.dll`](https://github.com/RenCloud/scs-sdk-plugin) (revision 12) into `<ETS2>\bin\win_x64\plugins\`.
+2. **Python packages.** `pip install mss opencv-python numpy`, plus `pip install zstandard` on Python 3.13 or older (3.14 has `compression.zstd` built in).
+3. **ffmpeg** (recommended, gives H.264 like the dataset): `winget install Gyan.FFmpeg`. Without it, videos fall back to OpenCV `mp4v`.
+4. **Virtual monitor.** Install [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (its `Community Scripts/silent-install.ps1` works from an admin PowerShell). In Windows display settings, choose **Extend**, set the virtual screen to **1920×1080** and place it **to the right** of the main screen. `Win+P` → *PC screen only* turns it off again.
+5. **Game settings.** With the game closed, set these in `Documents\Euro Truck Simulator 2\config.cfg`:
+   ```
+   uset r_multimon_mode "4"
+   uset r_fullscreen "0"
+   uset r_windowed_borderless "1"
+   uset r_mode_width "3840"
+   uset r_mode_height "1080"
+   ```
+   Optionally `g_developer "1"` and `g_console "1"` to get the console.
+6. **Views.** Copy `multimon_config.sii` from this repository into `Documents\Euro Truck Simulator 2\`, and `layout.json` next to `record.py`.
+
+## Recording
+
+Run from a terminal **on the Windows desktop** (over SSH the capture is black):
+
+```bat
+python record.py --check --layout layout.json   :: saves check_layout.jpg with every view outlined
+python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
+python record.py --layout layout.json --seconds 60   :: records 60 s without hotkeys
+```
+
+- Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around.
+- Turn **lane assist off**, so the labels come from you and not from the game.
+- A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
+- Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
+
+## Output format
+
+Each session is a group of files sharing one key inside a WebDataset `.tar`:
+
+| Member | Content |
+|---|---|
+| `{key}.mp4` | main view, 1920×1080, 10 FPS (the same member as the dataset) |
+| `{key}.bin.zst` | one raw 32 KiB SCS telemetry block per frame, zstd-compressed |
+| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `lane_assist`, `source` |
+| `{key}.front.mp4`, `{key}.left.mp4`, `{key}.right.mp4` | extra views, 960×540, frame-aligned with the telemetry |
+
+`prepare.py` only reads the first three members, so these shards mix freely with the dataset shards.
+
+## ETS2 multimon facts (measured, version 1.62)
+
+Some of these contradict the official [multimon documentation](https://eurotrucksimulator2.com/multimon_config.php):
+
+- `multimon_config.sii` is read **only when the game starts**. `multimon reload` does not re-read it. To change a view in a running game, use the console: `multimon set <view> <attribute> <value>` (vectors as `(x, y, z)`), then `multimon save`.
+- At most **4 views** are rendered (main + 3). A 5th one stays black.
+- `normalized_y` is measured from the **top** of the window.
+- Camera offsets are relative to the **active camera**: `+z` is backwards (negative is forward), positive `pitch_offset` looks up, positive `heading_offset` turns left.
+- The extra views do not draw your own truck, so side cameras see "through" the trailer.
+- The game shrinks its window back to the main monitor at startup and on `multimon reload`. `record.py` moves it back to `game_window` from `layout.json`.
+
+## Known limitations
+
+- Recording outside the interior camera produces wrong extra views. Nothing detects the active camera yet.
+- With `r_multimon_mode 4`, the game starts in a squeezed window until `record.py` (or `--check`) stretches it.
+- The three extra views cost some FPS, not measured yet.
+- On a laptop, about 5–10 % of frames are captured slightly late. Frames and telemetry stay paired one to one.

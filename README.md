@@ -77,6 +77,17 @@ python drive.py               :: drive: F8 toggles the autopilot, F10 quits
 
 Every run writes a CSV log (`drive_YYYYMMDD_HHMMSS.csv`) with the prediction, stick position, in-game steering, speed and loop time.
 
+### Recording your own data (Windows)
+
+`record.py` records driving sessions in the dataset format, readable by `prepare.py` as is. With a virtual monitor and ETS2's multi-monitor mode, it also records three extra 120° cameras (`front`, `left`, `right`) covering 360° around the truck, while your own screen looks unchanged.
+
+```bat
+python record.py --check --layout layout.json   :: check where each view lands
+python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
+```
+
+The full setup (virtual monitor, game settings, view configuration) is in [docs/recording.md](docs/recording.md).
+
 ## Current limitations
 
 - **The labels come partly from the game's own assistant.** The dataset was recorded with ETS2's lane assist on, so the model partly imitates the game AI rather than a human driver.
@@ -88,9 +99,12 @@ Every run writes a CSV log (`drive_YYYYMMDD_HHMMSS.csv`) with the prediction, st
 ## Roadmap
 
 - [ ] **Direct input plugin.** Write an SCS SDK *input* plugin (`scs_input_init`) that registers a virtual device whose axes are fed from shared memory. That gives absolute, exact steering with no controller emulation.
-- [ ] **Own recordings.** A recorder for screen capture and telemetry, with lane assist off, plus a contribution guide so others can share data.
+- [x] **Own recordings.** `record.py` records screen and telemetry in the dataset format ([docs/recording.md](docs/recording.md)).
+- [ ] **Contribution guide** so others can share recordings.
+- [ ] **Pause recording outside the interior camera**, where the extra views are wrong.
 - [ ] **Pretrained backbone.** Compare ResNet-18 / MobileNetV3 (ImageNet) against the PilotNet baseline.
-- [ ] **Multi-view input.** Use ETS2's custom multi-monitor mode (`r_multimon_mode 4`, `multimon` console command, `camera_space_offset`) to render a bumper camera and blind-spot views next to the driver's view, then feed them to a multi-branch network.
+- [x] **Multi-view recording.** ETS2's multi-monitor mode renders three 120° cameras (front, left, right) on a virtual monitor.
+- [ ] **Multi-view model.** Let `prepare.py` extract the extra views and feed them to a multi-branch network.
 - [ ] **Temporal context** (frame stacking or a GRU), then throttle and brake outputs.
 
 ## Repository layout
@@ -99,7 +113,11 @@ Every run writes a CSV log (`drive_YYYYMMDD_HHMMSS.csv`) with the prediction, st
 prepare.py        dataset shards (.tar) -> data/processed/{train,val}/*.npz
 train.py          PilotNet definition + training loop
 drive.py          in-game inference, calibration and closed-loop steering (Windows)
+record.py         record your own sessions in the dataset format, with extra views (Windows)
+layout.json       where each recorded view sits on the captured desktop
+multimon_config.sii  ETS2 multi-monitor views (front, left, right), copied into Documents\
 plot_history.py   training curves -> figures/
+docs/             setup guides (recording.md)
 models/           trained weights + training history
 figures/          plots used in this README
 ```
@@ -117,7 +135,7 @@ Other welcome contributions:
 - testing `drive.py` on other setups and reporting how it behaves;
 - bug reports and fixes.
 
-**A contribution guide is coming soon.** It will cover how to record data in the expected format, which game settings to use, and how to share recordings. Until then, feel free to open an issue to say what you would like to work on, or to share data you already have.
+To record data in the expected format, follow [docs/recording.md](docs/recording.md). **A contribution guide is coming soon** for how to share recordings. Until then, feel free to open an issue to say what you would like to work on, or to share data you already have.
 
 ## License
 

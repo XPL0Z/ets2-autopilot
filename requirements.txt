@@ -2,8 +2,9 @@ numpy
 opencv-python-headless
 matplotlib        # plots (plot_history.py)
 
-# In-game driving (drive.py, Windows only)
+# In-game driving and recording (drive.py, record.py, Windows only)
 mss               # screen capture
+zstandard; python_version < "3.14"   # record.py on Python <= 3.13 (3.14 has compression.zstd)
 vgamepad          # virtual Xbox controller (installs the ViGEmBus driver)
 
 # PyTorch: install separately depending on the machine
