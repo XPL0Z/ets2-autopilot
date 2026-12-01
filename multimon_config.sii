@@ -1,0 +1,101 @@
+SiiNunit
+{
+multimon_config : _nameless.1ea.2360.0838 {
+ normalized_ui_x: 0.000000
+ normalized_ui_width: 0.500000
+ monitors: 4
+ monitors[0]: _nameless.1ea.22ff.9698
+ monitors[1]: _nameless.1ea.22ff.9699
+ monitors[2]: _nameless.1ea.22ff.969a
+ monitors[3]: _nameless.1ea.22ff.969b
+}
+
+monitor_config : _nameless.1ea.22ff.9698 {
+ name: main
+ normalized_x: 0.000000
+ normalized_y: 0.000000
+ normalized_width: 0.500000
+ normalized_height: 1.000000
+ horizontal_fov_relative_offset: 0.000000
+ vertical_fov_relative_offset: 0.000000
+ heading_offset: 0.000000
+ pitch_offset: 0.000000
+ roll_offset: 0.000000
+ camera_space_offset: (0.000000, 0.000000, 0.000000)
+ horizontal_fov_override: 0.000000
+ vertical_fov_override: 0.000000
+ frustum_subrect_x: 0.000000
+ frustum_subrect_y: 0.000000
+ frustum_subrect_width: 1.000000
+ frustum_subrect_height: 1.000000
+ render_interior: true
+ render_exterior: true
+}
+
+monitor_config : _nameless.1ea.22ff.9699 {
+ name: front
+ normalized_x: 0.500000
+ normalized_y: 0.000000
+ normalized_width: 0.250000
+ normalized_height: 0.500000
+ horizontal_fov_relative_offset: 0.000000
+ vertical_fov_relative_offset: 0.000000
+ heading_offset: 0.000000
+ pitch_offset: -8.000000
+ roll_offset: 0.000000
+ camera_space_offset: (0.600000, -0.800000, -2.500000)
+ horizontal_fov_override: 120.000000
+ vertical_fov_override: 0.000000
+ frustum_subrect_x: 0.000000
+ frustum_subrect_y: 0.000000
+ frustum_subrect_width: 1.000000
+ frustum_subrect_height: 1.000000
+ render_interior: false
+ render_exterior: true
+}
+
+monitor_config : _nameless.1ea.22ff.969a {
+ name: left
+ normalized_x: 0.500000
+ normalized_y: 0.500000
+ normalized_width: 0.250000
+ normalized_height: 0.500000
+ horizontal_fov_relative_offset: 0.000000
+ vertical_fov_relative_offset: 0.000000
+ heading_offset: 120.000000
+ pitch_offset: -5.000000
+ roll_offset: 0.000000
+ camera_space_offset: (0.600000, -0.800000, -2.500000)
+ horizontal_fov_override: 120.000000
+ vertical_fov_override: 0.000000
+ frustum_subrect_x: 0.000000
+ frustum_subrect_y: 0.000000
+ frustum_subrect_width: 1.000000
+ frustum_subrect_height: 1.000000
+ render_interior: false
+ render_exterior: true
+}
+
+monitor_config : _nameless.1ea.22ff.969b {
+ name: right
+ normalized_x: 0.750000
+ normalized_y: 0.500000
+ normalized_width: 0.250000
+ normalized_height: 0.500000
+ horizontal_fov_relative_offset: 0.000000
+ vertical_fov_relative_offset: 0.000000
+ heading_offset: -120.000000
+ pitch_offset: -5.000000
+ roll_offset: 0.000000
+ camera_space_offset: (0.600000, -0.800000, -2.500000)
+ horizontal_fov_override: 120.000000
+ vertical_fov_override: 0.000000
+ frustum_subrect_x: 0.000000
+ frustum_subrect_y: 0.000000
+ frustum_subrect_width: 1.000000
+ frustum_subrect_height: 1.000000
+ render_interior: false
+ render_exterior: true
+}
+
+}
