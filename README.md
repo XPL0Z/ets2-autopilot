@@ -83,7 +83,7 @@ Every run writes a CSV log (`drive_YYYYMMDD_HHMMSS.csv`) with the prediction, st
 
 ```bat
 python record.py --check --layout layout.json   :: check where each view lands
-python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
+python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits, F11 undoes the last minute
 ```
 
 The full setup (virtual monitor, game settings, view configuration) is in [docs/recording.md](docs/recording.md).

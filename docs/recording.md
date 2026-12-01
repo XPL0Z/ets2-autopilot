@@ -44,13 +44,14 @@ Run from a terminal **on the Windows desktop** (over SSH the capture is black):
 
 ```bat
 python record.py --check --layout layout.json   :: saves check_layout.jpg with every view outlined
-python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
+python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits, F11 undoes the last minute
 python record.py --layout layout.json --seconds 60   :: records 60 s without hotkeys
 ```
 
 - Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around.
 - Turn **lane assist off**, so the labels come from you and not from the game.
 - A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
+- **F11 after a crash** (or any bad driving) throws away the last 60 s of recording (`--undo-seconds` to change it): the current session, and the sessions already written to the `.tar` during that minute. A session that started earlier is shortened, and kept if it still lasts 15 s. Recording then stops: press F9 once the truck is back on the road.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
 
 ## Output format

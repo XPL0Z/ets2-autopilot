@@ -35,7 +35,13 @@ Without --layout, the whole primary monitor is recorded as the main view.
 Modes:
     python record.py --check [--layout layout.json]   save check_layout.jpg (one frame with every
                                                        view outlined) and check_<view>.jpg
-    python record.py [--layout layout.json]           record. F9 = start/stop, F10 = quit
+    python record.py [--layout layout.json]           record. F9 = start/stop, F10 = quit,
+                                                       F11 = undo the last minute (after a crash)
+
+F11 throws away everything recorded during the last --undo-seconds (60 s by default, wall clock):
+the current session, and the sessions already written to the .tar during that time (the shard is
+cut back). A session that started before that minute is shortened and kept if it still lasts at
+least 15 s. Recording then stops: press F9 to start again once the truck is back on the road.
 
 Requirements: the scs-telemetry.dll plugin (RenCloud/scs-sdk-plugin, revision 12), mss, zstandard
 (only on Python <= 3.13), and
@@ -77,7 +83,7 @@ OFF_SDK_ACTIVE, OFF_PAUSED, OFF_REVID, OFF_TRUCK_F = 0, 4, 40, 948
 OFF_SDK_MAJOR, OFF_SDK_MINOR = 44, 48   # scs_values.version_major / version_minor
 EXPECTED_REVID = 12
 
-VK_F9, VK_F10 = 0x78, 0x79
+VK_F9, VK_F10, VK_F11 = 0x78, 0x79, 0x7A
 
 
 # ---------------------------------------------------------------- layout / capture
@@ -244,6 +250,29 @@ class VideoWriter:
             self.cv.release()
 
 
+def trim_video(path: Path, frames: int):
+    """Keep only the first `frames` frames of a finished video (re-encoded, so the cut is exact)."""
+    tmp = path.with_name("trim_" + path.name)
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-i", str(path), "-frames:v", str(frames),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                        "-r", str(FPS), str(tmp)],
+                       check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        cap = cv2.VideoCapture(str(path))
+        size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+        out = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"mp4v"), FPS, size)
+        for _ in range(frames):
+            ok, img = cap.read()
+            if not ok:
+                break
+            out.write(img)
+        cap.release()
+        out.release()
+    tmp.replace(path)
+
+
 # ---------------------------------------------------------------- session / shards
 
 class Session:
@@ -255,6 +284,9 @@ class Session:
         self.meta = meta
         self.writers = {name: VideoWriter(self.dir / self.member(name), size) for name, size in sizes.items()}
         self.blocks: list[bytes] = []
+        self.times: list[float] = []    # time.monotonic() of each frame, for F11
+        self.finished = False
+        self.shard: tuple[int, int] | None = None  # (shard index, offset) once written to a .tar
 
     def member(self, view: str) -> str:
         return f"{self.key}.mp4" if view == "main" else f"{self.key}.{view}.mp4"
@@ -267,11 +299,33 @@ class Session:
         for name, w in self.writers.items():
             w.write(frames[name])
         self.blocks.append(block)
+        self.times.append(time.monotonic())
+
+    def finish(self):
+        if not self.finished:
+            for w in self.writers.values():
+                w.close()
+            self.finished = True
+
+    def discard(self):
+        self.finish()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def frames_before(self, t: float) -> int:
+        return sum(1 for x in self.times if x < t)
+
+    def trim(self, frames: int) -> list[Path] | None:
+        """Keep only the first `frames` frames, then close() again."""
+        self.finish()
+        if frames < len(self.blocks) and frames >= MIN_SESSION_S * FPS:
+            for v in self.writers:
+                trim_video(self.dir / self.member(v), frames)
+        del self.blocks[frames:], self.times[frames:]
+        return self.close()
 
     def close(self) -> list[Path] | None:
         """Finish the files. Returns them, or None (and deletes them) if the session is too short."""
-        for w in self.writers.values():
-            w.close()
+        self.finish()
         if self.seconds < MIN_SESSION_S:
             shutil.rmtree(self.dir, ignore_errors=True)
             return None
@@ -300,13 +354,32 @@ class ShardWriter:
     def path(self) -> Path:
         return self.out_dir / f"{self.prefix}-{self.index:06d}.tar"
 
-    def add(self, files: list[Path]):
+    def shard_path(self, index: int) -> Path:
+        return self.out_dir / f"{self.prefix}-{index:06d}.tar"
+
+    def add(self, files: list[Path]) -> tuple[int, int]:
+        """Append the files. Returns (shard index, offset of the first member) for cut_back()."""
         if self.path.exists() and self.path.stat().st_size > SHARD_MAX_BYTES:
             self.index += 1
         with tarfile.open(self.path, "a", format=tarfile.USTAR_FORMAT) as tar:
+            offset = tar.offset
             for f in files:
                 tar.add(f, arcname=f.name)
-        shutil.rmtree(files[0].parent, ignore_errors=True)
+        return self.index, offset
+
+    def cut_back(self, index: int, offset: int):
+        """Remove everything written from (index, offset) on, so the next add() goes there."""
+        for i in range(index + 1, self.index + 1):
+            self.shard_path(i).unlink(missing_ok=True)
+        path = self.shard_path(index)
+        if offset == 0:
+            path.unlink(missing_ok=True)
+        elif path.exists():
+            with open(path, "r+b") as f:
+                f.truncate(offset)
+                f.seek(offset)
+                f.write(b"\0" * 2 * tarfile.BLOCKSIZE)  # end-of-archive marker
+        self.index = index
 
 
 # ---------------------------------------------------------------- modes
@@ -349,9 +422,11 @@ def run_record(args):
     print(f"views: {', '.join(f'{n} {w}x{h}' for n, (w, h) in sizes.items())}")
     print(f"video: {'ffmpeg H.264' if shutil.which('ffmpeg') else 'OpenCV mp4v (ffmpeg not found)'}")
     print("\nReady. Drive with any camera. Lane assist should be OFF.")
-    print("  F9  = start / stop recording     F10 = quit\n")
+    print(f"  F9  = start / stop recording     F10 = quit     "
+          f"F11 = undo the last {args.undo_seconds:.0f} s (crash)\n")
 
     recording, session, saved = False, None, 0
+    recent: list[Session] = []  # sessions written to a shard less than undo_seconds ago
     period = 1.0 / FPS
 
     def end_session(reason: str):
@@ -363,11 +438,48 @@ def run_record(args):
         if files is None:
             print(f"\n  session dropped ({s.seconds:.1f} s < {MIN_SESSION_S} s, {reason})")
         else:
-            shards.add(files)
+            s.shard = shards.add(files)
+            recent.append(s)  # its files stay in _tmp while F11 can still cut it
             saved += 1
             print(f"\n  session {s.key}: {s.seconds:.1f} s -> {shards.path.name} ({reason})")
 
-    key_pressed(VK_F9), key_pressed(VK_F10)  # clear the key state
+    def forget_old_sessions():
+        while recent and recent[0].times[-1] < time.monotonic() - args.undo_seconds:
+            shutil.rmtree(recent.pop(0).dir, ignore_errors=True)
+
+    def undo():
+        """F11: remove the last undo_seconds of recording, saved or not."""
+        nonlocal session, saved
+        cutoff = time.monotonic() - args.undo_seconds
+        hit = [s for s in recent if s.times[-1] >= cutoff]
+        if session is not None:
+            hit.append(session)
+            session = None
+        if not hit:
+            print("\n  F11: nothing recorded in the last minute")
+            return
+        written = [s for s in hit if s.shard is not None]
+        if written:  # they are the last members of the shards: cut back to the oldest one
+            shards.cut_back(*written[0].shard)
+            saved -= len(written)
+            for s in written:
+                recent.remove(s)
+        removed = 0.0
+        for s in hit:
+            before = s.seconds
+            files = s.trim(s.frames_before(cutoff))
+            if files is None:
+                removed += before
+                print(f"\n  F11: session {s.key} removed ({before:.1f} s)")
+                continue
+            removed += before - s.seconds
+            s.shard = shards.add(files)
+            recent.append(s)
+            saved += 1
+            print(f"\n  F11: session {s.key} cut to {s.seconds:.1f} s -> {shards.path.name}")
+        print(f"  F11: {removed:.1f} s of recording thrown away")
+
+    key_pressed(VK_F9), key_pressed(VK_F10), key_pressed(VK_F11)  # clear the key state
     if args.seconds:
         recording = True
         print(f"recording for {args.seconds:.0f} s (no hotkeys needed)")
@@ -385,6 +497,12 @@ def run_record(args):
                 if not recording:
                     end_session("stopped")
                 print(f"\nrecording {'ON' if recording else 'off'}")
+            if key_pressed(VK_F11):
+                undo()
+                if recording:
+                    recording = False
+                    print("recording off: press F9 when the truck is back on the road")
+            forget_old_sessions()
 
             block = tel.block()
             if tick % FPS == 0 and not window.ensure():
@@ -426,6 +544,8 @@ def main():
     ap.add_argument("--out", type=Path, default=Path("recordings"), help="folder for the .tar shards")
     ap.add_argument("--seconds", type=float, default=0,
                     help="start recording at once and quit after this many seconds (no hotkeys)")
+    ap.add_argument("--undo-seconds", type=float, default=60,
+                    help="how much F11 throws away (default: the last 60 s)")
     ap.add_argument("--lane-assist", action="store_true",
                     help="say that lane assist was ON (stored in the metadata; it should be off)")
     args = ap.parse_args()
