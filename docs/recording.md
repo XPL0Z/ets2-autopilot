@@ -59,7 +59,8 @@ python record.py --layout layout.json --seconds 60   :: records 60 s without hot
 - Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around. **Press F9 before switching to another camera**, and F9 again once back in the interior camera: nothing detects the camera for you (see Known limitations).
 - Turn **lane assist off**, so the labels come from you and not from the game.
 - **Use the turn signals** like on a real road: before every turn, exit, lane change and roundabout exit. They are recorded with the rest of the telemetry and tell the model where you meant to go at an intersection. The current state shows in the status line (`left`, `right`, `hazard`, and `wipers`).
-- **Turn the wipers on when it rains** (they are recorded too): the SDK gives no weather, so the wipers are the only rain label.
+- **Turn the wipers on when it rains** and the **lights on at night**: the SDK gives no weather, so the wipers are the only rain label.
+- **Set a GPS route** when you can: the distance and time left on the route are recorded.
 - A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
 
@@ -76,17 +77,30 @@ Each session is a group of files sharing one key inside a WebDataset `.tar`:
 
 `prepare.py` only reads the first three members, so these shards mix freely with the dataset shards.
 
-### Turn signals and wipers
+### Telemetry labels in the `.npz`
 
-The telemetry block already holds the turn signals and the wipers (`truck_b`, bool zone at offset 1500), so no format change was needed and older recordings have them too. `prepare.py` writes them to every `.npz`:
+Every frame stores the full 32 KiB telemetry block, so no format change is needed to get more labels, and older recordings have them too. `prepare.py` writes these arrays to every `.npz`, one value per frame (offsets in the block of [scs-sdk-plugin](https://github.com/RenCloud/scs-sdk-plugin) revision 12, all checked on real recordings):
 
-| Array | Offset | Content |
-|---|---|---|
-| `blinker_left`, `blinker_right` | 1578, 1579 | turn signal lever (`blinkerLeftActive` / `blinkerRightActive`): stays `True` the whole time the signal is on, it does not flash |
-| `hazard` | 1588 | hazard lights (`lightsHazard`) |
-| `wipers` | 1577 | wipers on (`wipers`): the only rain hint, the SDK has no weather |
+| Array | Type | Offset | Content |
+|---|---|---|---|
+| `steer` | float32 | 972 | effective steering (`gameSteer`), about [-1, 1] |
+| `throttle`, `brake` | float32 | 976, 980 | `gameThrottle`, `gameBrake`, [0, 1] |
+| `speed` | float32 | 948 | m/s, negative when reversing |
+| `paused` | bool | 4 | game paused |
+| `blinker_left`, `blinker_right` | bool | 1578, 1579 | turn signal lever (`blinkerLeftActive` / `blinkerRightActive`): stays `True` the whole time the signal is on, it does not flash |
+| `hazard` | bool | 1588 | hazard lights (1586 next to it is the brake light) |
+| `wipers` | bool | 1577 | wipers on: the only rain hint, the SDK has no weather |
+| `lights_low`, `lights_high` | bool | 1583, 1584 | low and high beam |
+| `speed_limit` | float32 | 1068 | m/s, -1 when no limit is known |
+| `cruise_on`, `cruise_speed` | bool, float32 | 1589, 988 | cruise control active and its set speed (m/s) |
+| `gear` | int32 | 504 | engaged gear: negative = reverse, 0 = neutral |
+| `parking_brake` | bool | 1566 | parking brake on |
+| `game_time` | uint32 | 64 | in-game minutes since the start; `game_time % 1440` is the time of day (day / night) |
+| `route_distance`, `route_time` | float32 | 1060, 1064 | GPS route left, metres and seconds (0 without a route) |
+| `pos_x`, `pos_y`, `pos_z` | float64 | 2200 | truck world position, metres (`y` = up) |
+| `heading` | float32 | 2224 | truck world heading, degrees, + = left, unwrapped over the session (a difference between two frames is the angle turned) |
 
-The flashing lamps themselves (`blinkerLeftOn` / `blinkerRightOn`, 1580/1581) are left out: they flash on and off and say nothing more than the lever.
+The flashing lamps (`blinkerLeftOn` / `blinkerRightOn`, 1580/1581) are left out: they say nothing more than the lever. On two real sessions, the distance from `pos_x`/`pos_z` matched the speed integrated over time within 1 %.
 
 ## 360° panorama (`prepare.py --pano`)
 
