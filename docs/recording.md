@@ -19,9 +19,15 @@
 
 ## How it works
 
-ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures the whole desktop and cuts it into views as described in `layout.json`.
+ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures only the game window's rectangle (`capture` in `layout.json`) and cuts it into views as described there. The PC's other screens, if any, are not captured.
 
 ## Setup (Windows, once)
+
+**The easy way:** `python setup.py` opens a window that checks each step below and fixes it in one click ("Fix all" does them all). It also shows the game's live state, captures a test frame with the views outlined (like `record.py --check`), turns the virtual screen on and off, uninstalls it ("Uninstall"), and "Back to normal play" restores your game settings. Installing the virtual display driver asks for administrator rights. The game files it edits are backed up once as `config.cfg.bak` and `multimon_config.sii.bak`, and `config.cfg` is only changed while the game is closed (the game rewrites it when it quits).
+
+From a terminal: `python setup.py --check` prints the checks, `--fix all` (or `--fix plugin config ...`) fixes them, `--undo` goes back to normal play, `--remove-virtual` uninstalls the virtual screen driver.
+
+Any 16:9 main screen works: the virtual screen gets the same size, and the game window and `layout.json` follow (for example 5120×1440 and 1280×720 views on a 2560×1440 screen). The steps below describe the 1920×1080 case.
 
 1. **Telemetry plugin.** Install [`scs-telemetry.dll`](https://github.com/RenCloud/scs-sdk-plugin) (revision 12) into `<ETS2>\bin\win_x64\plugins\`.
 2. **Python packages.** `pip install mss opencv-python numpy`, plus `pip install zstandard` on Python 3.13 or older (3.14 has `compression.zstd` built in).

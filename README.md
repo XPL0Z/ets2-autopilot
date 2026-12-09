@@ -86,7 +86,7 @@ python record.py --check --layout layout.json   :: check where each view lands
 python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
 ```
 
-The full setup (virtual monitor, game settings, view configuration) is in [docs/recording.md](docs/recording.md).
+The full setup (virtual monitor, game settings, view configuration) is in [docs/recording.md](docs/recording.md). `python setup.py` opens a window that checks every step and fixes it in one click.
 
 `python prepare.py recordings/*.tar --split train --pano` turns the three views into a 360° panorama aligned with the truck (512×64). The views follow the driver's head, which ETS2 turns by up to 30–45° in curves. The panorama undoes that using the head angles from the telemetry. Details in [docs/recording.md](docs/recording.md#360-panorama-preparepy---pano).
 
@@ -117,6 +117,8 @@ prepare.py        dataset shards (.tar) -> data/processed/{train,val}/*.npz (+ 3
 train.py          PilotNet definition + training loop
 drive.py          in-game inference, calibration and closed-loop steering (Windows)
 record.py         record your own sessions in the dataset format, with extra views (Windows)
+setup.py          setup assistant for record.py: checks and fixes every setup step (Windows)
+setup_display.py  virtual screen handling for setup.py
 layout.json       where each recorded view sits on the captured desktop
 multimon_config.sii  ETS2 multi-monitor views (front, left, right), copied into Documents\
 plot_history.py   training curves -> figures/

@@ -1,6 +1,9 @@
 {
   "capture": {
-    "monitor": 0
+    "left": 0,
+    "top": 0,
+    "width": 3840,
+    "height": 1080
   },
   "hfov_deg": 71.0,
   "game_window": [
