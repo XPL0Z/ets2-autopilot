@@ -1,0 +1,64 @@
+name: Share recordings
+description: Send a link to driving sessions recorded with record.py
+title: "[recordings] "
+labels: ["recordings"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing your driving! How to record and upload: [docs/recording.md](https://github.com/XPL0Z/ets2-autopilot/blob/main/docs/recording.md#sharing-your-recordings).
+  - type: input
+    id: link
+    attributes:
+      label: Download link
+      description: Google Drive, OneDrive, SwissTransfer, Hugging Face... The link must work without an account.
+      placeholder: https://...
+    validations:
+      required: true
+  - type: input
+    id: amount
+    attributes:
+      label: How much
+      description: Number of .tar files and their total size, or the driving time.
+      placeholder: 3 files, 2.8 GB, about 20 min
+  - type: dropdown
+    id: lane_assist
+    attributes:
+      label: Lane assist
+      options:
+        - "Off"
+        - "On"
+        - Mixed
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Steering with
+      options:
+        - Steering wheel
+        - Gamepad
+        - Keyboard
+        - Mouse
+        - Mixed
+    validations:
+      required: true
+  - type: checkboxes
+    id: views
+    attributes:
+      label: Recording setup
+      options:
+        - label: Extra views (front, left, right) recorded with the virtual screen
+        - label: Interior camera during the whole recording (F9 pressed before switching camera)
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything special?
+      description: Night, rain, snow, map or DLC, mods, truck, ETS2 version, issues during recording...
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Permission
+      options:
+        - label: I agree that these recordings are used to train and evaluate the models of this project and redistributed with it.
+          required: true
