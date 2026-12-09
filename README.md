@@ -17,7 +17,7 @@ The approach is **behavioral cloning**: the network imitates recorded human driv
 
 1. **Data.** [`ryangowe/ets2-dataset`](https://huggingface.co/datasets/ryangowe/ets2-dataset) on Hugging Face provides screen recordings (1920×1080, 10 FPS, interior camera) synchronized with game telemetry from the SCS SDK plugin. The label is `truck.gameSteer`, the effective steering, roughly in [-1, 1].
 2. **Preprocessing** (`prepare.py`). Each frame is cropped to a road band **below the mirrors and above the steering wheel**. The wheel turns with the steering, so leaving it visible would let the model read the answer off the image. The crop is downscaled to 256×64. Frames where the truck is stopped or the game is paused are dropped during training.
-3. **Model** (`train.py`). PilotNet (5 convolutional layers, 4 fully connected) with batch normalization, ELU and dropout. Straight road is 75 % of the data, so batches are drawn with weighted sampling to show more turns. Brightness and contrast jitter is applied as augmentation. There is no horizontal flip, because traffic drives on the right. The checkpoint is selected on **validation MAE in turns** (|steer| > 0.05), since the overall MAE is dominated by straight road.
+3. **Model** (`train.py`). PilotNet (5 convolutional layers, 4 fully connected) with batch normalization, ELU and dropout. Straight road is 75 % of the data, so batches are drawn with weighted sampling to show more turns. Brightness and contrast jitter is applied as augmentation. There is no horizontal flip, because traffic drives on the right. The checkpoint is selected on **validation MAE in turns** (|steer| > 0.05), since the overall MAE is dominated by straight road, but only among the epochs whose overall MAE beats the "always straight" baseline: otherwise a model that weaves on straight road can win on turns alone. The frames stay in CPU memory and only each batch goes to the GPU, so training does not slow down when another app uses the GPU.
 4. **Driving** (`drive.py`, Windows). Captures the screen with `mss`, runs the same crop, predicts, and sends the result through a virtual Xbox 360 controller (`vgamepad` / ViGEmBus). On the test setup, ETS2 interpreted the stick as a steering *speed* rather than an angle. Steering is therefore closed-loop: a proportional controller compares the predicted steering with the real `gameSteer` read from the telemetry shared memory, and moves the stick until they match.
 
 ## Results
@@ -55,7 +55,15 @@ python prepare.py ets2-dataset/ets2-train-00000{0..3}.tar --split train
 python prepare.py ets2-dataset/ets2-val-000000.tar --split val
 
 # 3. Train (auto-selects CUDA, Intel XPU or CPU)
+#    -> models/pilotnet.pt (best epoch), models/pilotnet_last.pt (last epoch), models/history.csv
+#    Each epoch prints its time and its gain over the "always straight" baseline; at the end,
+#    the error of the best epoch for day, night (high beam on) and rain (wipers on).
 python train.py --epochs 30
+
+# Own recordings: spread the validation sessions over the whole recording instead of
+# taking the last ones (otherwise the validation can be all night, for example)
+python prepare.py recordings/*.tar --split train --out data/own
+python split_val.py data/own --parts 6 --per-part 2
 
 # 4. Plot the training curves into figures/
 python plot_history.py
@@ -118,6 +126,7 @@ The quick start, the full setup (virtual monitor, game settings, view configurat
 ```
 prepare.py        dataset shards (.tar) -> data/processed/{train,val}/*.npz (+ 360 panorama with --pano)
 train.py          PilotNet definition + training loop
+split_val.py      spread the validation sessions over a recording (train/val folders of .npz)
 drive.py          in-game inference, calibration and closed-loop steering (Windows)
 record.py         record your own sessions in the dataset format, with extra views (Windows)
 setup.py          setup assistant for record.py: checks and fixes every setup step (Windows)
