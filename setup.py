@@ -678,8 +678,9 @@ def run_ui():
     rec_state.grid(row=0, column=0, sticky="w", padx=10, pady=(6, 0))
     rec_info = ttk.Label(recbox, text="")
     rec_info.grid(row=1, column=0, columnspan=3, sticky="w", padx=10)
-    ttk.Label(recbox, wraplength=780, text="Drive in the interior camera (key 1). In game, F9 starts and stops "
-              "the recording: press it BEFORE switching to another camera. F10 ends the recorder.").grid(
+    ttk.Label(recbox, wraplength=780, text="Drive in the interior camera (key 1), with a gamepad or a wheel: "
+              "keyboard steering pauses the recording. In game, F9 starts and stops the recording: press it "
+              "BEFORE switching to another camera. F10 ends the recorder.").grid(
         row=2, column=0, columnspan=3, sticky="w", padx=10, pady=(4, 0))
     lane_var = tk.BooleanVar(value=False)
     ttk.Checkbutton(recbox, variable=lane_var, text="Lane assist is ON (saved with the sessions; keep it off)").grid(
@@ -739,11 +740,18 @@ def run_ui():
             if st["state"] == "REC":
                 rec_state.config(text=f"● Recording  {st['session_s']:.0f} s", fg=colors["missing"])
             elif st["recording"]:
-                rec_state.config(text=f"Waiting: game {st['game']}", fg=colors["wrong"])
+                if st["game"] != "driving":
+                    why = f"game {st['game']}"
+                elif st["input"] == "keyboard":
+                    why = "keyboard steering, use the gamepad or wheel"
+                else:
+                    why = "move the gamepad stick or the wheel"
+                rec_state.config(text=f"Waiting: {why}", fg=colors["wrong"])
             else:
                 rec_state.config(text="Not recording (F9 or the button to start)", fg=colors["unknown"])
             speed = "" if st["speed_kmh"] != st["speed_kmh"] else f", {st['speed_kmh']:.0f} km/h"
-            rec_info.config(text=f"Game: {st['game']}{speed}   |   kept {st['saved']} session(s), "
+            rec_info.config(text=f"Game: {st['game']}{speed}   |   steering: {st['input']}   |   "
+                                 f"kept {st['saved']} session(s), "
                                  f"{st['saved_s'] / 60:.1f} min   |   dropped {st['dropped']}   |   "
                                  f"{st['shard']} {st['shard_mb']:.0f} MB")
             rec_btn.config(text="Stop recording" if st["recording"] else "Start recording", state="normal")

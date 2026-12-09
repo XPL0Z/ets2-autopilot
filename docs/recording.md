@@ -70,7 +70,8 @@ python record.py --layout layout.json --seconds 60   :: records 60 s without hot
 
 - Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around. **Press F9 before switching to another camera**, and F9 again once back in the interior camera: nothing detects the camera for you (see Known limitations).
 - Turn **lane assist off**, so the labels come from you and not from the game.
-- A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
+- Steer with a **gamepad or a wheel**. Keyboard steering jumps straight between 0 and ±1, which makes step-shaped labels, so it is not recorded. The raw steering input in the telemetry (`truck.input.steering`, `userSteer`) tells them apart: a jump 0 ↔ ±1 (or +1 ↔ −1) within one tick is a key press and cuts the session at once; 3 values between 0 and 1 within 3 s mean a stick or wheel and recording resumes. At start, nothing is recorded until the stick or wheel moves. A very fast flick of a gamepad stick can look like a key press: recording then pauses until the stick moves again.
+- A session is cut when the game pauses, when telemetry is lost, when you steer with the keyboard, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
 
 ## Sharing your recordings
