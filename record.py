@@ -80,6 +80,8 @@ TELEMETRY_NAME = "Local\\SCSTelemetry"
 BLOCK = 32 * 1024
 OFF_SDK_ACTIVE, OFF_PAUSED, OFF_REVID, OFF_TRUCK_F = 0, 4, 40, 948
 OFF_SDK_MAJOR, OFF_SDK_MINOR = 44, 48   # scs_values.version_major / version_minor
+OFF_BLINKER = 1578      # truck_b.blinkerLeftActive, blinkerRightActive (lever, bool each)
+OFF_HAZARD = 1588       # truck_b.lightsHazard (bool)
 EXPECTED_REVID = 12
 
 VK_F9, VK_F10 = 0x78, 0x79
@@ -210,6 +212,13 @@ def paused(block: bytes) -> bool:
 
 def speed_kmh(block: bytes) -> float:
     return struct.unpack_from("<f", block, OFF_TRUCK_F)[0] * 3.6
+
+
+def blinker(block: bytes) -> str:
+    """Turn signal lever: "left", "right", "hazard" or "" (recorded in the raw block anyway)."""
+    if block[OFF_HAZARD]:
+        return "hazard"
+    return "left" if block[OFF_BLINKER] else ("right" if block[OFF_BLINKER + 1] else "")
 
 
 # ---------------------------------------------------------------- video writer
@@ -385,6 +394,7 @@ class Recorder:
         self.saved_s = 0.0
         self.game = "starting"   # driving / paused / telemetry lost
         self.speed = float("nan")
+        self.blinker = ""
         self._toggle = threading.Event()
         self._quit = threading.Event()
 
@@ -411,6 +421,7 @@ class Recorder:
         return {"state": "REC" if s else ("rec" if self.recording else "off"), "recording": self.recording,
                 "session_s": s.seconds if s else 0.0, "saved": self.saved, "saved_s": self.saved_s,
                 "dropped": self.dropped, "late": self.late, "game": self.game, "speed_kmh": self.speed,
+                "blinker": self.blinker,
                 "shard": shard.name, "shard_mb": shard.stat().st_size / 1e6 if shard.exists() else 0.0}
 
     # ---- loop
@@ -454,6 +465,7 @@ class Recorder:
                 block = self.tel.block()
                 self.game = "telemetry lost" if block is None else ("paused" if paused(block) else "driving")
                 self.speed = speed_kmh(block) if block else float("nan")
+                self.blinker = blinker(block) if block else ""
                 if tick % FPS == 0 and not window.ensure():
                     self._end_session("game window moved back in place")
                 elif block is None or paused(block):
@@ -496,7 +508,7 @@ def run_record(args):
         print(f"recording for {args.seconds:.0f} s (no hotkeys needed)")
 
     def show(st):
-        print(f"\r{st['state']} {st['session_s']:5.1f} s | {st['speed_kmh']:5.1f} km/h | saved {st['saved']} "
+        print(f"\r{st['state']} {st['session_s']:5.1f} s | {st['speed_kmh']:5.1f} km/h | {st['blinker'] or '-':6} | saved {st['saved']} "
               f"| late ticks {st['late']} ", end="", flush=True)
 
     rec.run(args.seconds, on_tick=show)

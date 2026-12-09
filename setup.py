@@ -743,6 +743,8 @@ def run_ui():
             else:
                 rec_state.config(text="Not recording (F9 or the button to start)", fg=colors["unknown"])
             speed = "" if st["speed_kmh"] != st["speed_kmh"] else f", {st['speed_kmh']:.0f} km/h"
+            if st.get("blinker"):
+                speed += f", blinker {st['blinker']}"
             rec_info.config(text=f"Game: {st['game']}{speed}   |   kept {st['saved']} session(s), "
                                  f"{st['saved_s'] / 60:.1f} min   |   dropped {st['dropped']}   |   "
                                  f"{st['shard']} {st['shard_mb']:.0f} MB")
