@@ -13,7 +13,7 @@ ETS2 renders in its multi-monitor mode. Each one is a rectangle of the captured 
 in a layout file:
 
     {
-      "capture": {"monitor": 0},
+      "capture": {"left": 0, "top": 0, "width": 3840, "height": 1080},
       "views": {
         "main":        [0,    0,   1920, 1080],
         "front":       [1920, 0,    960,  540],
@@ -27,6 +27,9 @@ in a layout file:
 The extra views are drawn on a virtual monitor placed right of the real one, so the player sees
 nothing different. ETS2 renders at most 4 multimon views (main + 3) and they follow the ACTIVE
 camera: they are only valid in the interior camera (key 1). See layout.json for the setup used.
+"capture" is a rectangle in desktop pixels (the primary screen's top-left corner is always 0, 0),
+or {"monitor": n} for an mss monitor (0 = every screen, "primary" = the primary screen). With a
+rectangle, the PC's other screens are not captured and cannot shift the views.
 Rectangles are [x, y, width, height] relative to the capture area. "game_window" (optional, desktop
 pixels) is where the ETS2 window must stay: the game shrinks it back to one monitor at startup and
 on "multimon reload", so record.py moves it back (and cuts the current session) when it changes.
@@ -84,7 +87,7 @@ VK_F9, VK_F10 = 0x78, 0x79
 
 def load_layout(path: Path | None) -> dict:
     if path is None:
-        return {"capture": {"monitor": 1}, "views": {"main": None}, "hfov_deg": 71.0}
+        return {"capture": {"monitor": "primary"}, "views": {"main": None}, "hfov_deg": 71.0}
     layout = json.loads(path.read_text())
     views = layout.get("views") or {}
     if "main" not in views:
@@ -92,9 +95,15 @@ def load_layout(path: Path | None) -> dict:
     for name in views:
         if not name.replace("_", "").isalnum():
             sys.exit(f"{path}: view name {name!r} must be letters, digits or _ (it goes in a file name)")
-    layout.setdefault("capture", {"monitor": 1})
+    layout.setdefault("capture", {"monitor": "primary"})
     layout.setdefault("hfov_deg", 71.0)
     return layout
+
+
+def primary_monitor(sct) -> dict:
+    """The primary screen. On Windows its top-left corner is always (0, 0); mss lists the screens
+    in the system's order, which does not always start with the primary one."""
+    return next((m for m in sct.monitors[1:] if (m["left"], m["top"]) == (0, 0)), sct.monitors[1])
 
 
 class Screen:
@@ -102,8 +111,12 @@ class Screen:
         import mss
         self.sct = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
         cap = layout["capture"]
-        self.area = self.sct.monitors[cap["monitor"]] if "monitor" in cap else \
-            {k: int(cap[k]) for k in ("left", "top", "width", "height")}
+        if "monitor" not in cap:
+            self.area = {k: int(cap[k]) for k in ("left", "top", "width", "height")}
+        elif cap["monitor"] == "primary":
+            self.area = primary_monitor(self.sct)
+        else:
+            self.area = self.sct.monitors[cap["monitor"]]
         W, H = self.area["width"], self.area["height"]
         self.views = {}
         for name, rect in layout["views"].items():
