@@ -11,7 +11,10 @@ running), with a short message, and most have a one-click fix. Fixes are idempot
 changed, and keep a backup of the game files they edit (config.cfg.bak, multimon_config.sii.bak).
 
 The window re-checks when it gets the focus, shows the game's live state (telemetry, pause, window
-position) and can capture one frame with the views outlined, like `record.py --check`.
+position) and can capture one frame with the views outlined, like `record.py --check`. While it is
+open, it also keeps in place what depends on the screens (a screen plugged or unplugged, the game
+shrinking its window at startup): the virtual screen's size and place, layout.json and the game
+window. It never turns the virtual screen on and never edits the game files on its own.
 
 Only the standard library is needed to run the checks and open the window: the packages that
 record.py needs are among the things being checked.
@@ -140,10 +143,7 @@ def game_running() -> bool:
     return ETS2_EXE in out.lower()
 
 
-def game_window_rect() -> tuple[int, int, int, int] | None:
-    """(x, y, w, h) of the ETS2 window, or None if the game is not running."""
-    if not WINDOWS:
-        return None
+def _game_hwnd():
     user32 = ctypes.windll.user32
     found = []
 
@@ -156,11 +156,29 @@ def game_window_rect() -> tuple[int, int, int, int] | None:
         return True
 
     user32.EnumWindows(enum, 0)
-    if not found:
+    return found[0] if found else None
+
+
+def game_window_rect() -> tuple[int, int, int, int] | None:
+    """(x, y, w, h) of the ETS2 window, or None if the game is not running."""
+    if not WINDOWS:
+        return None
+    h = _game_hwnd()
+    if h is None:
         return None
     r = wt.RECT()
-    user32.GetWindowRect(found[0], ctypes.byref(r))
+    ctypes.windll.user32.GetWindowRect(h, ctypes.byref(r))
     return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+def place_game_window(rect: list[int]) -> bool:
+    """Move the ETS2 window to rect (x, y, w, h), like record.py does. False if the game is not running."""
+    h = _game_hwnd()
+    if h is None:
+        return False
+    x, y, w, hh = rect
+    ctypes.windll.user32.SetWindowPos(h, 0, x, y, w, hh, 0x0040 | 0x0020 | 0x0010)  # SHOW|FRAMECHANGED|NOACTIVATE
+    return True
 
 
 @dataclass
@@ -566,6 +584,40 @@ def fix_all(log: Callable[[str], None] = print) -> bool:
             return False
 
 
+def auto_fix(tried: set) -> list[str]:
+    """Put back what depends on the screens, for the open setup window: the virtual screen's size and
+    place, layout.json and the game window. Returns what it changed (empty: nothing to do).
+
+    It never turns the virtual screen on (off is the user's choice, "Turn off" / "Back to normal
+    play"), installs nothing and leaves the game files alone. `tried` keeps the screen setups whose
+    placement was already attempted, so a placement Windows refuses is not retried every tick."""
+    done = []
+    real, virt = sd.real_and_virtual()
+    if real is None or virt is None or not virt.attached:
+        return done
+    if screens_ready() is None:
+        key = tuple((d.name, d.left, d.top, d.width, d.height, d.primary) for d in sd.displays() if d.attached)
+        if key in tried:
+            return done
+        tried.add(key)
+        if abs(real.width / real.height - 16 / 9) > 0.01 or (real.width, real.height) not in virt.modes:
+            return done  # the checks say why; nothing automatic can fix it
+        try:
+            done.append(sd.place_virtual())
+        except sd.DisplayError as e:
+            return [f"could not place the virtual screen: {e}"]
+        if screens_ready() is None:
+            return done
+    ready = screens_ready()
+    old = read_layout()
+    if old != {**old, **build_layout(ready[0], old)}:
+        done.append(fix_layout())
+    want, win = read_layout().get("game_window"), game_window_rect()
+    if want and win and list(win) != want and place_game_window(want):
+        done.append(f"game window moved to {want[2]}x{want[3]} at ({want[0]}, {want[1]})")
+    return done
+
+
 def print_checks() -> int:
     marks = {"ok": "[ ok ]", "missing": "[miss]", "wrong": "[FAIL]", "unknown": "[ ?? ]"}
     checks = run_checks()
@@ -599,6 +651,8 @@ def run_ui():
     pad = {"padx": 10, "pady": 4}
     busy = {"on": False}
     results: queue.Queue = queue.Queue()
+    auto_results: queue.Queue = queue.Queue()
+    lock = threading.Lock()  # one fix at a time: a button's or the automatic one's
     actions: list[ttk.Button] = []  # disabled while a fix runs
 
     bar = ttk.Frame(root)  # buttons at the bottom, packed last
@@ -622,7 +676,8 @@ def run_ui():
 
         def work():
             try:
-                results.put(("ok", fn()))
+                with lock:
+                    results.put(("ok", fn()))
             except Exception as e:
                 results.put(("err", f"{label}: {e}"))
 
@@ -706,11 +761,46 @@ def run_ui():
                 set_live("state", "-", "unknown")
             want = read_layout().get("game_window")
             if want and list(win) != want:
-                set_live("window", f"{win[2]}x{win[3]} at ({win[0]}, {win[1]}): record.py moves it to "
+                who = "moving it" if auto_var.get() else "record.py moves it"
+                set_live("window", f"{win[2]}x{win[3]} at ({win[0]}, {win[1]}): {who} to "
                                    f"{want[2]}x{want[3]} at ({want[0]}, {want[1]})", "wrong")
             else:
                 set_live("window", f"{win[2]}x{win[3]} at ({win[0]}, {win[1]})", "ok")
         root.after(1000, refresh_live)
+
+    # --- keep the screens, layout.json and the game window in place while this window is open
+    auto_var = tk.BooleanVar(value=True)
+    ttk.Checkbutton(game, variable=auto_var, text="Keep the virtual screen, layout.json and the game window in "
+                    "place automatically").grid(row=3, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 4))
+    tried: set = set()
+    auto_thread = {"t": None}
+
+    def auto_tick():
+        t = auto_thread["t"]
+        if auto_var.get() and not busy["on"] and (t is None or not t.is_alive()):
+            def work():
+                if not lock.acquire(blocking=False):
+                    return
+                try:
+                    msgs = auto_fix(tried)
+                except Exception as e:
+                    msgs = [f"failed, {e}"]
+                finally:
+                    lock.release()
+                if msgs:
+                    auto_results.put(msgs)
+
+            auto_thread["t"] = threading.Thread(target=work, daemon=True)
+            auto_thread["t"].start()
+        try:
+            msgs = auto_results.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            log.config(text="Automatic: " + "; ".join(msgs), foreground=colors["ok"])
+            if not busy["on"]:
+                refresh_checks()
+        root.after(2000, auto_tick)
 
     # --- virtual screen and normal play
     tools = ttk.LabelFrame(root, text="Virtual screen")
@@ -811,6 +901,7 @@ def run_ui():
     root.bind("<FocusIn>", on_focus)
     refresh_checks()
     refresh_live()
+    auto_tick()
     root.mainloop()
 
 
