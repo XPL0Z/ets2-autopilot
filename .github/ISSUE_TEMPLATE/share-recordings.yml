@@ -38,9 +38,7 @@ body:
       options:
         - Steering wheel
         - Gamepad
-        - Keyboard
-        - Mouse
-        - Mixed
+        - Both
     validations:
       required: true
   - type: checkboxes
