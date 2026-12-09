@@ -12,6 +12,7 @@ recordings_test/
 models/*/
 models/*.log
 models/pilotnet_cpu_16sessions.pt
+models/pilotnet_last.pt
 
 # Files written by drive.py at runtime
 calibration*.json
