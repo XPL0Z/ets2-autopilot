@@ -315,6 +315,22 @@ def key_pressed(vk: int) -> bool:
     return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x1)
 
 
+def grab_check(screen: Screen) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """One capture with every view outlined in red (scaled to 1920 wide), and the views
+    themselves. Also written to check_layout.jpg and check_<view>.jpg."""
+    full = np.asarray(screen.sct.grab(screen.area))[:, :, :3].copy()
+    for name, (x, y, w, h) in screen.views.items():
+        cv2.rectangle(full, (x, y), (x + w, y + h), (0, 0, 255), 4)
+        cv2.putText(full, name, (x + 10, y + 50), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 255), 3)
+    scale = 1920 / full.shape[1]
+    full = cv2.resize(full, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    cv2.imwrite("check_layout.jpg", full)
+    views = screen.grab()
+    for name, img in views.items():
+        cv2.imwrite(f"check_{name}.jpg", img)
+    return full, views
+
+
 def run_check(args):
     layout = load_layout(args.layout)
     screen = Screen(layout)
@@ -322,14 +338,7 @@ def run_check(args):
         print("game window moved back to", layout["game_window"])
     print("capturing in 3 s: switch to the game window...")
     time.sleep(3)
-    full = np.asarray(screen.sct.grab(screen.area))[:, :, :3].copy()
-    for name, (x, y, w, h) in screen.views.items():
-        cv2.rectangle(full, (x, y), (x + w, y + h), (0, 0, 255), 4)
-        cv2.putText(full, name, (x + 10, y + 50), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 255), 3)
-    scale = 1920 / full.shape[1]
-    cv2.imwrite("check_layout.jpg", cv2.resize(full, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
-    for name, img in screen.grab().items():
-        cv2.imwrite(f"check_{name}.jpg", img)
+    grab_check(screen)
     print("wrote check_layout.jpg (red = recorded views) and check_<view>.jpg")
 
 
