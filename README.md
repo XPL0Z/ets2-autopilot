@@ -90,11 +90,9 @@ python record.py --layout layout.json           :: F9 starts/stops recording, F1
 
 The quick start, the full setup (virtual monitor, game settings, view configuration) and the output format are in [docs/recording.md](docs/recording.md).
 
-**Sharing.** Upload the `.tar` files from `recordings\` (Google Drive, OneDrive, SwissTransfer, Hugging Face...) and send the link with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). Step by step in [docs/recording.md](docs/recording.md#sharing-your-recordings).
+**Sharing.** Optionally shrink them about 5× with `python compress.py recordings --verify` (AV1, into `recordings_compressed/`, still readable by `prepare.py`, needs ffmpeg with `libsvtav1`). Upload the `.tar` files (Google Drive, OneDrive, SwissTransfer, Hugging Face...) and send the link with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). Step by step in [docs/recording.md](docs/recording.md#sharing-your-recordings).
 
 `python prepare.py recordings/*.tar --split train --pano` turns the three views into a 360° panorama aligned with the truck (512×64). The views follow the driver's head, which ETS2 turns by up to 30–45° in curves. The panorama undoes that using the head angles from the telemetry. Details in [docs/recording.md](docs/recording.md#360-panorama-preparepy---pano).
-
-Before uploading, `python compress.py recordings/*.tar --verify` re-encodes the videos in AV1 into `recordings_compressed/` (about 5× smaller, still readable by `prepare.py`). It needs ffmpeg with `libsvtav1`.
 
 ## Current limitations
 

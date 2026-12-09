@@ -25,7 +25,7 @@ For a Windows PC with ETS2 and [Python 3.14](https://www.python.org/downloads/):
 2. **Set up, once.** Start ETS2 once if it never ran on this PC, then close it. In the code folder, run `python setup.py`, click **Fix all**, and accept the administrator prompt for the virtual screen. It installs the telemetry plugin, the Python packages and ffmpeg itself. Every line should turn green. Details in [Setup](#setup-windows-once).
 3. **Start ETS2**, load your profile and sit in the **interior camera (key 1)** with **lane assist off**.
 4. **Record.** Click **Start recording** in the setup window, or press **F9**, and drive normally. Press F9 before leaving the interior camera, and again when you are back. Details in [Recording](#recording).
-5. **Share.** Click **Open recordings folder**, upload the `.tar` files and send the link through the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). Details in [Sharing your recordings](#sharing-your-recordings).
+5. **Share.** Click **Open recordings folder**, upload the `.tar` files (optionally shrunk with `compress.py`) and send the link through the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). Details in [Sharing your recordings](#sharing-your-recordings).
 
 Click **Back to normal play** in the setup window when you want to play without recording.
 
@@ -89,6 +89,8 @@ Recordings from other players are the most useful contribution to this project: 
 | [Hugging Face](https://huggingface.co/new-dataset) | unlimited for public datasets | create a dataset and drag the `.tar` files into *Files → Add file → Upload files* |
 
 Plan about **10 GB per hour of driving** with the three extra views (a 41 s session is about 110 MB). Several short uploads are fine.
+
+**Optional: make them about 5× smaller first.** `python compress.py recordings --verify` re-encodes the videos in AV1 into `recordings_compressed\` (about 2 GB per hour instead of 10), with no visible loss on the road crop the model uses. `prepare.py` reads the result unchanged. Upload the files from `recordings_compressed\` instead. It needs ffmpeg with `libsvtav1` and takes about 2 minutes per minute of driving.
 
 **3. Send the link** with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml) on GitHub (a free GitHub account is needed). It asks for the link and a few details that are not in the files: lane assist on or off, keyboard, gamepad or wheel, and anything special (night, rain, a new map). Without GitHub, open any issue or contact the maintainer with the same information.
 
