@@ -62,9 +62,13 @@ def preprocess(frame_bgr: np.ndarray) -> np.ndarray:
 
 
 class Screen:
-    def __init__(self, monitor_index: int):
+    def __init__(self, monitor_index: int | None):
         self.sct = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
-        self.mon = self.sct.monitors[monitor_index]
+        if monitor_index is None:  # primary screen: top-left corner at (0, 0) on Windows
+            self.mon = next((m for m in self.sct.monitors[1:] if (m["left"], m["top"]) == (0, 0)),
+                            self.sct.monitors[1])
+        else:
+            self.mon = self.sct.monitors[monitor_index]
         w, h = self.mon["width"], self.mon["height"]
         if abs(w / h - 16 / 9) > 0.01:
             print(f"! screen {w}x{h} is not 16:9: set the game to a 16:9 resolution "
@@ -418,7 +422,8 @@ def main():
     ap.add_argument("--pad", action="store_true",
                     help="plug in the virtual controller and move the stick, to select it in ETS2")
     ap.add_argument("--model", type=Path, default=Path("models/pilotnet.pt"))
-    ap.add_argument("--monitor", type=int, default=1, help="monitor to capture (1 = primary)")
+    ap.add_argument("--monitor", type=int, default=None,
+                    help="mss monitor to capture (default: the primary screen, wherever mss lists it)")
     ap.add_argument("--hz", type=float, default=10.0, help="loop rate (dataset: 10 Hz)")
     ap.add_argument("--smooth", type=float, default=0.5, help="exponential smoothing 0..1 (0 = none)")
     ap.add_argument("--kp-scale", type=float, default=1.0,
