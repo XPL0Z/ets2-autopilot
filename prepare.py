@@ -8,6 +8,10 @@ For each session in the .tar (= one {key}.mp4 + {key}.bin.zst + {key}.json), wri
     brake     float32 (N,)  truck_f.gameBrake    [0, 1]
     speed     float32 (N,)  truck_f.speed in m/s
     paused    bool    (N,)  game paused
+plus every telemetry value of FIELDS below, one per frame: turn signals, hazard, wipers, lights,
+speed limit, cruise control, gear, in-game time, GPS route left, parking brake, and the truck's
+world position (pos_x, pos_y, pos_z, metres) and heading (degrees, + = left).
+The full table is in docs/recording.md.
 
 With --pano, sessions recorded by record.py with the extra front/left/right views also get:
     pano        uint8   (N, 64, 512, 3)  RGB 360-degree panorama aligned with the TRUCK,
@@ -44,13 +48,42 @@ import cv2
 import numpy as np
 
 # --- SCS telemetry: offsets in the 32 KiB block (scs-sdk-plugin, PLUGIN_REVID 12) ---
+# Layout: scs-telemetry/inc/scs-telemetry-common.hpp. Every offset below was checked on real
+# recordings (neighbouring fields with known values, plausible ranges).
 BLOCK = 32768
 OFF_REVID = 40        # scs_values.telemetry_plugin_revision (uint32)
-OFF_PAUSED = 4        # paused (bool)
-OFF_TRUCK_F = 948     # truck_f: speed, engineRpm, userSteer, userThrottle, userBrake,
-                      #          userClutch, gameSteer, gameThrottle, gameBrake, ...
 OFF_HEAD_ROT = 2036   # truck_fp.headOffset rotation: heading, pitch, roll (in turns)
+OFF_TRUCK_POS = 2200  # truck_dp world placement: x, y, z (doubles, metres, y = up)
+OFF_TRUCK_HEADING = 2224  # truck_dp world placement heading (double, in turns, + = left)
 EXPECTED_REVID = 12
+
+# name: (offset, dtype), copied as is into the .npz
+FIELDS = {
+    # header / common
+    "paused":         (4,    "?"),    # game paused
+    "game_time":      (64,   "<u4"),  # common_ui.time_abs: in-game minutes since the start
+                                      # (time of day = game_time % 1440: day / night)
+    # truck_i
+    "gear":           (504,  "<i4"),  # truck_i.gear: < 0 = reverse, 0 = neutral
+    # truck_f (floats, from 948)
+    "speed":          (948,  "<f4"),  # m/s, < 0 when reversing
+    "steer":          (972,  "<f4"),  # gameSteer, effective steering ~[-1, 1]
+    "throttle":       (976,  "<f4"),  # gameThrottle [0, 1]
+    "brake":          (980,  "<f4"),  # gameBrake [0, 1]
+    "cruise_speed":   (988,  "<f4"),  # cruiseControlSpeed, m/s (0 = off)
+    "route_distance": (1060, "<f4"),  # GPS route: metres left (0 = no route)
+    "route_time":     (1064, "<f4"),  # GPS route: seconds left
+    "speed_limit":    (1068, "<f4"),  # m/s, -1 = no limit known
+    # truck_b (bools, from 1566)
+    "parking_brake":  (1566, "?"),
+    "wipers":         (1577, "?"),    # the only rain hint: the SDK has no weather
+    "blinker_left":   (1578, "?"),    # turn signal lever (steady); 1580/1581 are the flashing lamps
+    "blinker_right":  (1579, "?"),
+    "lights_low":     (1583, "?"),    # low beam
+    "lights_high":    (1584, "?"),    # high beam
+    "hazard":         (1588, "?"),    # hazard lights (1586 is the brake light)
+    "cruise_on":      (1589, "?"),    # cruise control active
+}
 
 # --- Crop (coordinates in the 1920x1080 frame) ---
 # Road band below the mirrors and ABOVE the steering wheel: the wheel turns with the
@@ -72,22 +105,31 @@ PANO_MAX_HOLES = 0.015
 PANO_REAR_DEG = 155.0       # |azimuth| beyond this is "straight behind" (small gaps there are normal)
 
 
+def _column(blocks: np.ndarray, offset: int, dtype) -> np.ndarray:
+    dt = np.dtype(dtype)
+    return blocks[:, offset:offset + dt.itemsize].copy().view(dt)[:, 0]
+
+
+def _wrap_deg(turns: np.ndarray) -> np.ndarray:
+    """SCS angles are in turns (1 = 360 deg), stored in [0, 1): to degrees in [-180, 180)."""
+    return ((turns + 0.5) % 1.0 - 0.5) * 360.0
+
+
 def parse_telemetry(raw: bytes) -> dict[str, np.ndarray]:
     n = len(raw) // BLOCK
-    out = {k: np.empty(n, np.float32) for k in ("steer", "throttle", "brake", "speed", "head_yaw", "head_pitch")}
-    out["paused"] = np.empty(n, bool)
-    for i in range(n):
-        b = raw[i * BLOCK:(i + 1) * BLOCK]
-        revid, = struct.unpack_from("<I", b, OFF_REVID)
-        if revid != EXPECTED_REVID:
-            raise ValueError(f"unexpected plugin_revid {revid} at frame {i} (expected {EXPECTED_REVID})")
-        speed, _rpm, _us, _ut, _ub, _uc, steer, thr, brk = struct.unpack_from("<9f", b, OFF_TRUCK_F)
-        out["speed"][i], out["steer"][i], out["throttle"][i], out["brake"][i] = speed, steer, thr, brk
-        out["paused"][i] = b[OFF_PAUSED] != 0
-        yaw, pitch, _roll = struct.unpack_from("<3f", b, OFF_HEAD_ROT)
-        # SCS angles are in turns (1 = 360 deg), heading stored in [0, 1): wrap to [-180, 180)
-        out["head_yaw"][i] = ((yaw + 0.5) % 1.0 - 0.5) * 360.0
-        out["head_pitch"][i] = ((pitch + 0.5) % 1.0 - 0.5) * 360.0
+    blocks = np.frombuffer(raw, np.uint8, n * BLOCK).reshape(n, BLOCK)
+    revid = _column(blocks, OFF_REVID, "<u4")
+    if (bad := np.flatnonzero(revid != EXPECTED_REVID)).size:
+        raise ValueError(f"unexpected plugin_revid {revid[bad[0]]} at frame {bad[0]} (expected {EXPECTED_REVID})")
+    out = {name: _column(blocks, off, dt) for name, (off, dt) in FIELDS.items()}
+    out["head_yaw"] = _wrap_deg(_column(blocks, OFF_HEAD_ROT, "<f4").astype(np.float64)).astype(np.float32)
+    out["head_pitch"] = _wrap_deg(_column(blocks, OFF_HEAD_ROT + 4, "<f4").astype(np.float64)).astype(np.float32)
+    # world position (metres, y = up) and heading (degrees, + = left), unwrapped over the session
+    # so that a difference between two frames is the angle the truck turned
+    for i, axis in enumerate("xyz"):
+        out[f"pos_{axis}"] = _column(blocks, OFF_TRUCK_POS + 8 * i, "<f8")
+    heading = _column(blocks, OFF_TRUCK_HEADING, "<f8")
+    out["heading"] = np.degrees(np.unwrap(heading * 2 * np.pi)).astype(np.float32)
     return out
 
 
@@ -240,7 +282,7 @@ def process_session(key: str, parts: dict[str, bytes], out_dir: Path, pano: bool
         if res is not None:
             n = min(n, len(res[0]))
             extra["pano"], extra["pano_ok"] = res
-    keep = ("steer", "throttle", "brake", "speed", "paused") + (("head_yaw", "head_pitch") if extra else ())
+    keep = (*FIELDS, "pos_x", "pos_y", "pos_z", "heading") + (("head_yaw", "head_pitch") if extra else ())
     np.savez_compressed(out_dir / f"{key}.npz", frames=frames[:n], **{k: tel[k][:n] for k in keep},
                         **{k: v[:n] for k, v in extra.items()})
     if not extra:

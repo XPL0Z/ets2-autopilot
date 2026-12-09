@@ -70,6 +70,9 @@ python record.py --layout layout.json --seconds 60   :: records 60 s without hot
 
 - Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around. **Press F9 before switching to another camera**, and F9 again once back in the interior camera: nothing detects the camera for you (see Known limitations).
 - Turn **lane assist off**, so the labels come from you and not from the game.
+- **Use the turn signals** like on a real road: before every turn, exit, lane change and roundabout exit. They are recorded with the rest of the telemetry and tell the model where you meant to go at an intersection. The current state shows in the status line (`left`, `right`, `hazard`, and `wipers`).
+- **Turn the wipers on when it rains** and the **lights on at night**: the SDK gives no weather, so the wipers are the only rain label.
+- **Set a GPS route** when you can: the distance and time left on the route are recorded.
 - Steer with a **gamepad or a wheel**. Keyboard steering jumps straight between 0 and ±1, which makes step-shaped labels, so it is not recorded. The raw steering input in the telemetry (`truck.input.steering`, `userSteer`) tells them apart: a jump 0 ↔ ±1 (or +1 ↔ −1) within one tick is a key press and cuts the session at once; 3 values between 0 and 1 within 3 s mean a stick or wheel and recording resumes. At start, nothing is recorded until the stick or wheel moves. A very fast flick of a gamepad stick can look like a key press: recording then pauses until the stick moves again.
 - A session is cut when the game pauses, when telemetry is lost, when you steer with the keyboard, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
@@ -93,9 +96,9 @@ Plan about **10 GB per hour of driving** with the three extra views (a 41 s sess
 
 **Optional: make them about 5× smaller first.** `python compress.py recordings --verify` re-encodes the videos in AV1 into `recordings_compressed\` (about 2 GB per hour instead of 10), with no visible loss on the road crop the model uses. `prepare.py` reads the result unchanged. Upload the files from `recordings_compressed\` instead. It needs ffmpeg with `libsvtav1` and takes about 2 minutes per minute of driving.
 
-**3. Send the link** with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml) on GitHub (a free GitHub account is needed). It asks for the link and a few details that are not in the files: lane assist on or off, keyboard, gamepad or wheel, and anything special (night, rain, a new map). Without GitHub, open any issue or contact the maintainer with the same information.
+**3. Send the link** with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml) on GitHub (a free GitHub account is needed). It asks for the link and a few details to check against the files: lane assist on or off, gamepad or wheel, and anything special (night, rain, a new map). Without GitHub, open any issue or contact the maintainer with the same information.
 
-**What the files contain.** Only the game: `record.py` captures the game window's rectangle (the real screen and the virtual one), never your other screens or other windows. If a notification, overlay or chat window sits on top of the game while you record, it is in the video too, so close them first. The telemetry and metadata hold the truck, job and game state and the recording settings, with no Windows user name or PC information.
+**What the files contain.** Only the game: `record.py` captures the game window's rectangle (the real screen and the virtual one), never your other screens or other windows. If a notification, overlay or chat window sits on top of the game while you record, it is in the video too, so close them first. The telemetry and metadata hold the truck, job and game state and the recording settings. The metadata also names your ETS2 profile folder (your profile name in hexadecimal) and your controllers as `controls.sii` lists them (device IDs), to tell players and devices apart. There is no Windows user name or other PC information.
 
 By sharing, you agree that the recordings can be used to train and evaluate the models of this project and be redistributed with it.
 
@@ -107,10 +110,50 @@ Each session is a group of files sharing one key inside a WebDataset `.tar`:
 |---|---|
 | `{key}.mp4` | main view, 1920×1080, 10 FPS (the same member as the dataset) |
 | `{key}.bin.zst` | one raw 32 KiB SCS telemetry block per frame, zstd-compressed |
-| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `view_angles`, `lane_assist`, `source` |
+| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `view_angles`, `lane_assist`, `input_device`, `source` |
 | `{key}.front.mp4`, `{key}.left.mp4`, `{key}.right.mp4` | extra views, 960×540, frame-aligned with the telemetry |
 
 `prepare.py` only reads the first three members, so these shards mix freely with the dataset shards.
+
+### Steering device and settings (`input_device`)
+
+The label is the truck's wheel angle, so recordings from a gamepad, a wheel or another player mix well. What differs is the driving feel: dead zone, sensitivity, non-linearity. To tell recordings apart (and filter or balance them), `record.py` reads the ETS2 profile used last at the start of every session and stores in the `.json`:
+
+| Key | Content |
+|---|---|
+| `device_guess` | `gamepad` (Steam Input or XInput), `directinput` (a wheel or a gamepad), `mouse` or `keyboard`, from the steering binding |
+| `steer_axis`, `steer_device` | the steering binding (`joy.x`) and the device behind it (`steam.fusion`, `di8.'{...}'`) |
+| `devices` | every input device of the profile |
+| `steering` | `controls.sii` constants: dead zone `c_steer_dz`, non-linearity `c_steer_func`, invert `c_jisteer`, sensitivities `c_rsteersens` / `c_asteersens`, relative steering `c_relatsteer`, mouse steering, pedal dead zones, force feedback |
+| `config` | `g_steer_autocenter` and `g_steer_anim_range` from `config_local.cfg` |
+| `profile` | the profile folder name |
+
+The settings are printed when `record.py` starts. Keep the same device and settings within one recording run.
+
+### Telemetry labels in the `.npz`
+
+Every frame stores the full 32 KiB telemetry block, so no format change is needed to get more labels, and older recordings have them too. `prepare.py` writes these arrays to every `.npz`, one value per frame (offsets in the block of [scs-sdk-plugin](https://github.com/RenCloud/scs-sdk-plugin) revision 12, all checked on real recordings):
+
+| Array | Type | Offset | Content |
+|---|---|---|---|
+| `steer` | float32 | 972 | effective steering (`gameSteer`), about [-1, 1] |
+| `throttle`, `brake` | float32 | 976, 980 | `gameThrottle`, `gameBrake`, [0, 1] |
+| `speed` | float32 | 948 | m/s, negative when reversing |
+| `paused` | bool | 4 | game paused |
+| `blinker_left`, `blinker_right` | bool | 1578, 1579 | turn signal lever (`blinkerLeftActive` / `blinkerRightActive`): stays `True` the whole time the signal is on, it does not flash |
+| `hazard` | bool | 1588 | hazard lights (1586 next to it is the brake light) |
+| `wipers` | bool | 1577 | wipers on: the only rain hint, the SDK has no weather |
+| `lights_low`, `lights_high` | bool | 1583, 1584 | low and high beam |
+| `speed_limit` | float32 | 1068 | m/s, -1 when no limit is known |
+| `cruise_on`, `cruise_speed` | bool, float32 | 1589, 988 | cruise control active and its set speed (m/s) |
+| `gear` | int32 | 504 | engaged gear: negative = reverse, 0 = neutral |
+| `parking_brake` | bool | 1566 | parking brake on |
+| `game_time` | uint32 | 64 | in-game minutes since the start; `game_time % 1440` is the time of day (day / night) |
+| `route_distance`, `route_time` | float32 | 1060, 1064 | GPS route left, metres and seconds (0 without a route) |
+| `pos_x`, `pos_y`, `pos_z` | float64 | 2200 | truck world position, metres (`y` = up) |
+| `heading` | float32 | 2224 | truck world heading, degrees, + = left, unwrapped over the session (a difference between two frames is the angle turned) |
+
+The flashing lamps (`blinkerLeftOn` / `blinkerRightOn`, 1580/1581) are left out: they say nothing more than the lever. On two real sessions, the distance from `pos_x`/`pos_z` matched the speed integrated over time within 1 %.
 
 ## 360° panorama (`prepare.py --pano`)
 
