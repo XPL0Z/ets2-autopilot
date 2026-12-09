@@ -9,7 +9,12 @@ prepare.py only looks at the first three members, so the shards stay readable by
 
 The main view is simply what is on screen. Drive in the interior camera (key 1): ETS2 does not tell
 which camera is active (not in the telemetry either), so nothing pauses the recording for you. Press
-F9 to stop before switching camera, and F9 again once back in the interior camera. The views meant for
+F9 to stop before switching camera, and F9 again once back in the interior camera.
+
+Only gamepad or wheel driving is recorded: keyboard steering jumps straight between 0 and +-1, which
+makes poor steering labels. The raw steering input in the telemetry tells them apart (see
+InputCheck): a session is cut at the first key press and recording resumes once the stick or wheel
+moves again. The views meant for
 training are the extra ones (front, left, right: 3 x 120 deg = 360 deg around the truck) that
 ETS2 renders in its multi-monitor mode. Each one is a rectangle of the captured screen, described
 in a layout file:
@@ -287,6 +292,41 @@ def input_settings(game_dir: Path | None = None) -> dict:
             "profile": controls.parent.name, "steering": constants, "config": config}
 
 
+def user_steer(block: bytes) -> float:
+    """truck.input.steering: the raw steering input, before the game smooths it (userSteer)."""
+    return struct.unpack_from("<f", block, OFF_TRUCK_F + 8)[0]
+
+
+class InputCheck:
+    """Keyboard or analog (gamepad, wheel) steering, from the raw steering input.
+
+    The SCS SDK documents that a digital input (keyboard) makes truck.input.steering jump straight
+    to +-1 and back, while an analog one goes through the values in between. Keyboard driving gives
+    step-shaped labels, so only analog driving is recorded:
+      - a jump 0 <-> +-1 or +1 <-> -1 within one tick means keyboard, at once;
+      - 3 values strictly between 0 and 1 within 3 s (and no jump since) means analog.
+    Otherwise the mode stays as it was; it starts "unknown" (not recorded) until the first analog
+    values. A very fast flick of a gamepad stick can look like a key press: recording then pauses
+    until the stick is moved again, which is the safe side."""
+
+    def __init__(self):
+        self.mode = "unknown"
+        self.prev = 0.0
+        self.mids: list[bool] = []
+
+    def update(self, steer: float) -> str:
+        a, p = abs(steer), abs(self.prev)
+        jump = (p < 0.01 and a >= 0.99) or (p >= 0.99 and a < 0.01) or (p >= 0.99 and a >= 0.99 and steer * self.prev < 0)
+        self.prev = steer
+        if jump:
+            self.mode, self.mids = "keyboard", []
+            return self.mode
+        self.mids = (self.mids + [0.01 < a < 0.99])[-3 * FPS:]
+        if sum(self.mids) >= 3:
+            self.mode = "analog"
+        return self.mode
+
+
 # ---------------------------------------------------------------- video writer
 
 class VideoWriter:
@@ -450,7 +490,7 @@ class Recorder:
         self.meta = {"hfov_deg": float(self.layout["hfov_deg"]), "camera": "interior", "views": sorted(self.sizes),
                      "view_fov_deg": self.layout.get("view_fov_deg", {}),
                      "view_angles": self.layout.get("view_angles", {}),
-                     "lane_assist": lane_assist, "source": "record.py"}
+                     "lane_assist": lane_assist, "input": "analog", "source": "record.py"}
         self.out, self.log = out, log
         self.shards = ShardWriter(out)
         self.tmp_root = out / "_tmp"
@@ -462,6 +502,7 @@ class Recorder:
         self.speed = float("nan")
         self.blinker = ""
         self.wipers = False
+        self.input = InputCheck()
         self._toggle = threading.Event()
         self._quit = threading.Event()
 
@@ -489,6 +530,7 @@ class Recorder:
                 "session_s": s.seconds if s else 0.0, "saved": self.saved, "saved_s": self.saved_s,
                 "dropped": self.dropped, "late": self.late, "game": self.game, "speed_kmh": self.speed,
                 "blinker": self.blinker, "wipers": self.wipers,
+                "input": self.input.mode,
                 "shard": shard.name, "shard_mb": shard.stat().st_size / 1e6 if shard.exists() else 0.0}
 
     # ---- loop
@@ -534,10 +576,16 @@ class Recorder:
                 self.speed = speed_kmh(block) if block else float("nan")
                 self.blinker = blinker(block) if block else ""
                 self.wipers = bool(block and block[OFF_WIPERS])
+                if block is not None and not paused(block):
+                    before = self.input.mode
+                    if self.input.update(user_steer(block)) != before:
+                        self.log(f"steering input: {self.input.mode}")
                 if tick % FPS == 0 and not window.ensure():
                     self._end_session("game window moved back in place")
                 elif block is None or paused(block):
                     self._end_session("game paused" if block else "telemetry lost")
+                elif self.input.mode != "analog":
+                    self._end_session("keyboard steering")
                 elif self.recording:
                     frames = self.screen.grab()
                     if self.session is None:
@@ -576,12 +624,14 @@ def run_record(args):
           f"profile settings: {dev.get('steering', {})}")
     print("\nReady. Drive in the interior camera (key 1). Lane assist should be OFF.")
     print("Press F9 to stop BEFORE switching to another camera: nothing detects it for you.")
+    print("Steer with a gamepad or wheel: keyboard steering pauses the recording.")
     print("  F9  = start / stop recording     F10 = quit\n")
     if args.seconds:
         print(f"recording for {args.seconds:.0f} s (no hotkeys needed)")
 
     def show(st):
-        print(f"\r{st['state']} {st['session_s']:5.1f} s | {st['speed_kmh']:5.1f} km/h | {st['blinker'] or '-':6} {'wipers' if st['wipers'] else '':6} | saved {st['saved']} "
+        print(f"\r{st['state']} {st['session_s']:5.1f} s | {st['speed_kmh']:5.1f} km/h | input {st['input']:8s} "
+              f"| {st['blinker'] or '-':6} {'wipers' if st['wipers'] else '':6} | saved {st['saved']} "
               f"| late ticks {st['late']} ", end="", flush=True)
 
     rec.run(args.seconds, on_tick=show)

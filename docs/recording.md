@@ -17,6 +17,18 @@
 - `front` shows the road ahead with no cabin, wheel or head movement in the way.
 - `left` and `right` show crossing traffic at junctions and the blind spots.
 
+## Quick start
+
+For a Windows PC with ETS2 and [Python 3.14](https://www.python.org/downloads/):
+
+1. **Get the code.** `git clone https://github.com/XPL0Z/ets2-autopilot`, or *Code → Download ZIP* on GitHub and unzip it.
+2. **Set up, once.** Start ETS2 once if it never ran on this PC, then close it. In the code folder, run `python setup.py`, click **Fix all**, and accept the administrator prompt for the virtual screen. It installs the telemetry plugin, the Python packages and ffmpeg itself. Every line should turn green. Details in [Setup](#setup-windows-once).
+3. **Start ETS2**, load your profile and sit in the **interior camera (key 1)** with **lane assist off**.
+4. **Record.** Click **Start recording** in the setup window, or press **F9**, and drive normally. Press F9 before leaving the interior camera, and again when you are back. Details in [Recording](#recording).
+5. **Share.** Click **Open recordings folder**, upload the `.tar` files (optionally shrunk with `compress.py`) and send the link through the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). Details in [Sharing your recordings](#sharing-your-recordings).
+
+Click **Back to normal play** in the setup window when you want to play without recording.
+
 ## How it works
 
 ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures only the game window's rectangle (`capture` in `layout.json`) and cuts it into views as described there. The PC's other screens, if any, are not captured.
@@ -61,8 +73,34 @@ python record.py --layout layout.json --seconds 60   :: records 60 s without hot
 - **Use the turn signals** like on a real road: before every turn, exit, lane change and roundabout exit. They are recorded with the rest of the telemetry and tell the model where you meant to go at an intersection. The current state shows in the status line (`left`, `right`, `hazard`, and `wipers`).
 - **Turn the wipers on when it rains** and the **lights on at night**: the SDK gives no weather, so the wipers are the only rain label.
 - **Set a GPS route** when you can: the distance and time left on the route are recorded.
-- A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
+- Steer with a **gamepad or a wheel**. Keyboard steering jumps straight between 0 and ±1, which makes step-shaped labels, so it is not recorded. The raw steering input in the telemetry (`truck.input.steering`, `userSteer`) tells them apart: a jump 0 ↔ ±1 (or +1 ↔ −1) within one tick is a key press and cuts the session at once; 3 values between 0 and 1 within 3 s mean a stick or wheel and recording resumes. At start, nothing is recorded until the stick or wheel moves. A very fast flick of a gamepad stick can look like a key press: recording then pauses until the stick moves again.
+- A session is cut when the game pauses, when telemetry is lost, when you steer with the keyboard, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
+
+## Sharing your recordings
+
+Recordings from other players are the most useful contribution to this project: other roads, weather, night, trucks and driving styles. Sharing takes three steps.
+
+**1. Pick the files.** Everything is in `recordings\` (**Open recordings folder** in the setup window). Share the `.tar` files as they are: each one holds whole sessions, and they need no renaming, zipping or conversion. A session is added to its `.tar` only once it is finished, so every `.tar` is complete, even after a crash. Leave out the `_tmp` folder, which only holds the session being recorded.
+
+**2. Upload them** wherever you like, as long as the link downloads without an account:
+
+| Service | Free size | Notes |
+|---|---|---|
+| [Google Drive](https://drive.google.com) | 15 GB | Share → *Anyone with the link* |
+| [OneDrive](https://onedrive.live.com) | 5 GB | Share → *Anyone with the link can view* |
+| [SwissTransfer](https://www.swisstransfer.com) | 50 GB per transfer | no account, link expires after 30 days at most |
+| [Hugging Face](https://huggingface.co/new-dataset) | unlimited for public datasets | create a dataset and drag the `.tar` files into *Files → Add file → Upload files* |
+
+Plan about **10 GB per hour of driving** with the three extra views (a 41 s session is about 110 MB). Several short uploads are fine.
+
+**Optional: make them about 5× smaller first.** `python compress.py recordings --verify` re-encodes the videos in AV1 into `recordings_compressed\` (about 2 GB per hour instead of 10), with no visible loss on the road crop the model uses. `prepare.py` reads the result unchanged. Upload the files from `recordings_compressed\` instead. It needs ffmpeg with `libsvtav1` and takes about 2 minutes per minute of driving.
+
+**3. Send the link** with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml) on GitHub (a free GitHub account is needed). It asks for the link and a few details that are not in the files: lane assist on or off, keyboard, gamepad or wheel, and anything special (night, rain, a new map). Without GitHub, open any issue or contact the maintainer with the same information.
+
+**What the files contain.** Only the game: `record.py` captures the game window's rectangle (the real screen and the virtual one), never your other screens or other windows. If a notification, overlay or chat window sits on top of the game while you record, it is in the video too, so close them first. The telemetry and metadata hold the truck, job and game state and the recording settings, with no Windows user name or PC information.
+
+By sharing, you agree that the recordings can be used to train and evaluate the models of this project and be redistributed with it.
 
 ## Output format
 
