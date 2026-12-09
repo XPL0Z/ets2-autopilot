@@ -16,7 +16,7 @@ Measured on a 41 s session (all 4 views, 109.6 MB), PSNR of the road crop:
     av1  crf 30             35.2 MB  32 %   42.5 dB    ~1.3 min
     hevc crf 24, slow       52.5 MB  48 %   43.2 dB    ~5 min
 
-    python compress.py recordings/*.tar                       :: -> recordings_compressed/
+    python compress.py recordings                             :: every .tar -> recordings_compressed/
     python compress.py recordings/*.tar --verify              :: same + quality check
     python compress.py recordings/x.tar --crf 30              :: better quality, bigger
 
@@ -160,9 +160,24 @@ def compress_tar(src: Path, dst: Path, args) -> tuple[int, int]:
     return total_in, total_out
 
 
+def expand_tars(args: list[Path]) -> list[Path]:
+    """Folders give their .tar files, and wildcards are expanded here: the Windows shells pass them as is."""
+    tars = []
+    for a in args:
+        if a.is_dir():
+            tars += sorted(a.glob("*.tar"))
+        elif any(c in str(a) for c in "*?["):
+            tars += sorted(Path(a.parent).glob(a.name))
+        else:
+            tars.append(a)
+    if not tars:
+        sys.exit("no .tar file found in " + " ".join(map(str, args)))
+    return tars
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("tars", nargs="+", type=Path)
+    ap.add_argument("tars", nargs="+", type=Path, help=".tar files, wildcards or folders (e.g. recordings)")
     ap.add_argument("--out", type=Path, default=Path("recordings_compressed"), help="output folder")
     ap.add_argument("--codec", choices=sorted(CODECS), default="av1",
                     help="av1 (default: smallest, and faster than x265 slow) or hevc (more widely playable)")
@@ -180,7 +195,7 @@ def main():
 
     args.out.mkdir(parents=True, exist_ok=True)
     grand_in = grand_out = 0
-    for src in args.tars:
+    for src in expand_tars(args.tars):
         dst = args.out / src.name
         if dst.resolve() == src.resolve():
             sys.exit(f"{src}: output would overwrite the input, choose another --out")
