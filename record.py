@@ -7,7 +7,9 @@ Each session (15 to 90 s of continuous driving) is written into a WebDataset .ta
     {key}.<view>.mp4    one extra video per extra view (front, left, right)
 prepare.py only looks at the first three members, so the shards stay readable by it.
 
-The main view is simply what is on screen, whatever camera you drive with. The views meant for
+The main view is simply what is on screen. Drive in the interior camera (key 1): ETS2 does not tell
+which camera is active (not in the telemetry either), so nothing pauses the recording for you. Press
+F9 to stop before switching camera, and F9 again once back in the interior camera. The views meant for
 training are the extra ones (front, left, right: 3 x 120 deg = 360 deg around the truck) that
 ETS2 renders in its multi-monitor mode. Each one is a rectangle of the captured screen, described
 in a layout file:
@@ -355,91 +357,150 @@ def run_check(args):
     print("wrote check_layout.jpg (red = recorded views) and check_<view>.jpg")
 
 
-def run_record(args):
-    layout = load_layout(args.layout)
-    screen = Screen(layout)
-    tel = Telemetry()
-    if tel.block() is None:
-        sys.exit("telemetry unavailable: install scs-telemetry.dll (revision 12) and load a game")
-    sizes = {n: (MAIN_SIZE if n == "main" else (w, h)) for n, (x, y, w, h) in screen.views.items()}
-    meta = {"hfov_deg": float(layout["hfov_deg"]), "camera": "any", "views": sorted(sizes),
-            "view_fov_deg": layout.get("view_fov_deg", {}),
-            "view_angles": layout.get("view_angles", {}),
-            "lane_assist": args.lane_assist, "source": "record.py"}
-    shards = ShardWriter(args.out)
-    tmp_root = args.out / "_tmp"
-    tmp_root.mkdir(parents=True, exist_ok=True)
-    print(f"views: {', '.join(f'{n} {w}x{h}' for n, (w, h) in sizes.items())}")
-    print(f"video: {'ffmpeg H.264' if shutil.which('ffmpeg') else 'OpenCV mp4v (ffmpeg not found)'}")
-    print("\nReady. Drive with any camera. Lane assist should be OFF.")
-    print("  F9  = start / stop recording     F10 = quit\n")
+class Recorder:
+    """The recording loop, shared by the command line and the setup window.
 
-    recording, session, saved = False, None, 0
-    period = 1.0 / FPS
+    run() blocks (call it from a thread in a GUI). start(), stop(), toggle() and quit() can be
+    called from any thread; F9 (start/stop) and F10 (quit) work too while the game has the focus.
+    status() is a snapshot for display, and every session event goes to `log`."""
 
-    def end_session(reason: str):
-        nonlocal session, saved
-        if session is None:
+    def __init__(self, layout_path: Path | None, out: Path, lane_assist: bool = False,
+                 log=lambda msg: print("\n  " + msg)):
+        self.layout = load_layout(layout_path)
+        self.screen = Screen(self.layout)
+        self.tel = Telemetry()
+        if self.tel.block() is None:
+            raise RuntimeError("telemetry unavailable: install scs-telemetry.dll (revision 12) and load a game")
+        self.sizes = {n: (MAIN_SIZE if n == "main" else (w, h)) for n, (x, y, w, h) in self.screen.views.items()}
+        self.meta = {"hfov_deg": float(self.layout["hfov_deg"]), "camera": "interior", "views": sorted(self.sizes),
+                     "view_fov_deg": self.layout.get("view_fov_deg", {}),
+                     "view_angles": self.layout.get("view_angles", {}),
+                     "lane_assist": lane_assist, "source": "record.py"}
+        self.out, self.log = out, log
+        self.shards = ShardWriter(out)
+        self.tmp_root = out / "_tmp"
+        self.tmp_root.mkdir(parents=True, exist_ok=True)
+        self.recording, self.session = False, None
+        self.saved = self.dropped = self.late = 0
+        self.saved_s = 0.0
+        self.game = "starting"   # driving / paused / telemetry lost
+        self.speed = float("nan")
+        self._toggle = threading.Event()
+        self._quit = threading.Event()
+
+    # ---- controls, from any thread
+    def toggle(self):
+        self._toggle.set()
+
+    def start(self):
+        if not self.recording:
+            self.toggle()
+
+    def stop(self):
+        if self.recording:
+            self.toggle()
+
+    def quit(self):
+        self._quit.set()
+
+    def set_lane_assist(self, on: bool):
+        self.meta["lane_assist"] = bool(on)  # from the next session on
+
+    def status(self) -> dict:
+        s, shard = self.session, self.shards.path
+        return {"state": "REC" if s else ("rec" if self.recording else "off"), "recording": self.recording,
+                "session_s": s.seconds if s else 0.0, "saved": self.saved, "saved_s": self.saved_s,
+                "dropped": self.dropped, "late": self.late, "game": self.game, "speed_kmh": self.speed,
+                "shard": shard.name, "shard_mb": shard.stat().st_size / 1e6 if shard.exists() else 0.0}
+
+    # ---- loop
+    def _end_session(self, reason: str):
+        if self.session is None:
             return
-        s, session = session, None
+        s, self.session = self.session, None
         files = s.close()
         if files is None:
-            print(f"\n  session dropped ({s.seconds:.1f} s < {MIN_SESSION_S} s, {reason})")
+            self.dropped += 1
+            self.log(f"session dropped ({s.seconds:.1f} s < {MIN_SESSION_S} s, {reason})")
         else:
-            shards.add(files)
-            saved += 1
-            print(f"\n  session {s.key}: {s.seconds:.1f} s -> {shards.path.name} ({reason})")
+            self.shards.add(files)
+            self.saved += 1
+            self.saved_s += s.seconds
+            self.log(f"session {s.key}: {s.seconds:.1f} s -> {self.shards.path.name} ({reason})")
 
-    key_pressed(VK_F9), key_pressed(VK_F10)  # clear the key state
-    if args.seconds:
-        recording = True
-        print(f"recording for {args.seconds:.0f} s (no hotkeys needed)")
-    t_end = time.perf_counter() + args.seconds if args.seconds else None
-    next_tick = time.perf_counter()
-    late = tick = 0
-    window = GameWindow(layout.get("game_window"))
+    def run(self, seconds: float = 0, on_tick=None):
+        """Record until quit(), F10, or `seconds` (then recording starts at once). on_tick(status)
+        is called every 100 ms."""
+        key_pressed(VK_F9), key_pressed(VK_F10)  # clear the key state
+        if seconds:
+            self.recording = True
+        t_end = time.perf_counter() + seconds if seconds else None
+        period = 1.0 / FPS
+        next_tick = time.perf_counter()
+        tick = 0
+        window = GameWindow(self.layout.get("game_window"))
+        try:
+            while not self._quit.is_set():
+                tick += 1
+                if key_pressed(VK_F10) or (t_end and time.perf_counter() >= t_end):
+                    break
+                if key_pressed(VK_F9) or self._toggle.is_set():
+                    self._toggle.clear()
+                    self.recording = not self.recording
+                    if not self.recording:
+                        self._end_session("stopped")
+                    self.log(f"recording {'ON' if self.recording else 'off'}")
+
+                block = self.tel.block()
+                self.game = "telemetry lost" if block is None else ("paused" if paused(block) else "driving")
+                self.speed = speed_kmh(block) if block else float("nan")
+                if tick % FPS == 0 and not window.ensure():
+                    self._end_session("game window moved back in place")
+                elif block is None or paused(block):
+                    self._end_session("game paused" if block else "telemetry lost")
+                elif self.recording:
+                    frames = self.screen.grab()
+                    if self.session is None:
+                        self.session = Session(self.tmp_root, self.sizes, dict(self.meta))
+                    self.session.add(frames, block)
+                    if self.session.seconds >= MAX_SESSION_S:
+                        self._end_session(f"{MAX_SESSION_S} s reached")
+                if on_tick:
+                    on_tick(self.status())
+
+                # fixed 100 ms grid: one frame + one telemetry block per tick, so they stay 1:1
+                next_tick += period
+                delay = next_tick - time.perf_counter()
+                if delay > 0:
+                    time.sleep(delay)
+                else:
+                    self.late += 1
+                    next_tick = time.perf_counter()
+        finally:
+            self.recording = False
+            self._end_session("quit")
+            shutil.rmtree(self.tmp_root, ignore_errors=True)
+
+
+def run_record(args):
     try:
-        while True:
-            tick += 1
-            if key_pressed(VK_F10) or (t_end and time.perf_counter() >= t_end):
-                break
-            if key_pressed(VK_F9):
-                recording = not recording
-                if not recording:
-                    end_session("stopped")
-                print(f"\nrecording {'ON' if recording else 'off'}")
+        rec = Recorder(args.layout, args.out, args.lane_assist)
+    except RuntimeError as e:
+        sys.exit(str(e))
+    print(f"views: {', '.join(f'{n} {w}x{h}' for n, (w, h) in rec.sizes.items())}")
+    print(f"video: {'ffmpeg H.264' if shutil.which('ffmpeg') else 'OpenCV mp4v (ffmpeg not found)'}")
+    print("\nReady. Drive in the interior camera (key 1). Lane assist should be OFF.")
+    print("Press F9 to stop BEFORE switching to another camera: nothing detects it for you.")
+    print("  F9  = start / stop recording     F10 = quit\n")
+    if args.seconds:
+        print(f"recording for {args.seconds:.0f} s (no hotkeys needed)")
 
-            block = tel.block()
-            if tick % FPS == 0 and not window.ensure():
-                end_session("game window moved back in place")
-            elif block is None or paused(block):
-                end_session("game paused" if block else "telemetry lost")
-            elif recording:
-                frames = screen.grab()
-                if session is None:
-                    session = Session(tmp_root, sizes, meta)
-                session.add(frames, block)
-                if session.seconds >= MAX_SESSION_S:
-                    end_session(f"{MAX_SESSION_S} s reached")
+    def show(st):
+        print(f"\r{st['state']} {st['session_s']:5.1f} s | {st['speed_kmh']:5.1f} km/h | saved {st['saved']} "
+              f"| late ticks {st['late']} ", end="", flush=True)
 
-            state = "REC" if session else ("rec" if recording else "off")
-            dur = session.seconds if session else 0.0
-            spd = speed_kmh(block) if block else float("nan")
-            print(f"\r{state} {dur:5.1f} s | {spd:5.1f} km/h | saved {saved} | late ticks {late} ",
-                  end="", flush=True)
-
-            # fixed 100 ms grid: one frame + one telemetry block per tick, so they stay 1:1
-            next_tick += period
-            delay = next_tick - time.perf_counter()
-            if delay > 0:
-                time.sleep(delay)
-            else:
-                late += 1
-                next_tick = time.perf_counter()
-    finally:
-        end_session("quit")
-        shutil.rmtree(tmp_root, ignore_errors=True)
-        print(f"\n{saved} session(s) saved in {args.out}")
+    rec.run(args.seconds, on_tick=show)
+    print(f"\n{rec.saved} session(s) saved in {args.out}")
 
 
 def main():
