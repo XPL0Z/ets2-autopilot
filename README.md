@@ -81,12 +81,16 @@ Every run writes a CSV log (`drive_YYYYMMDD_HHMMSS.csv`) with the prediction, st
 
 `record.py` records driving sessions in the dataset format, readable by `prepare.py` as is. With a virtual monitor and ETS2's multi-monitor mode, it also records three extra 120° cameras (`front`, `left`, `right`) covering 360° around the truck, while your own screen looks unchanged.
 
+The easiest way is the setup window: `python setup.py`, click **Fix all** once, start ETS2, then click **Start recording** (or press F9) and drive in the interior camera with lane assist off. From a terminal:
+
 ```bat
 python record.py --check --layout layout.json   :: check where each view lands
 python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
 ```
 
-The full setup (virtual monitor, game settings, view configuration) is in [docs/recording.md](docs/recording.md). `python setup.py` opens a window that checks every step and fixes it in one click.
+The quick start, the full setup (virtual monitor, game settings, view configuration) and the output format are in [docs/recording.md](docs/recording.md).
+
+**Sharing.** Upload the `.tar` files from `recordings\` (Google Drive, OneDrive, SwissTransfer, Hugging Face...) and send the link with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). Step by step in [docs/recording.md](docs/recording.md#sharing-your-recordings).
 
 `python prepare.py recordings/*.tar --split train --pano` turns the three views into a 360° panorama aligned with the truck (512×64). The views follow the driver's head, which ETS2 turns by up to 30–45° in curves. The panorama undoes that using the head angles from the telemetry. Details in [docs/recording.md](docs/recording.md#360-panorama-preparepy---pano).
 
@@ -102,7 +106,7 @@ The full setup (virtual monitor, game settings, view configuration) is in [docs/
 
 - [ ] **Direct input plugin.** Write an SCS SDK *input* plugin (`scs_input_init`) that registers a virtual device whose axes are fed from shared memory. That gives absolute, exact steering with no controller emulation.
 - [x] **Own recordings.** `record.py` records screen and telemetry in the dataset format ([docs/recording.md](docs/recording.md)).
-- [ ] **Contribution guide** so others can share recordings.
+- [x] **Contribution guide** so others can share recordings ([docs/recording.md](docs/recording.md#sharing-your-recordings)).
 - [ ] **Pretrained backbone.** Compare ResNet-18 / MobileNetV3 (ImageNet) against the PilotNet baseline.
 - [x] **Multi-view recording.** ETS2's multi-monitor mode renders three 120° cameras (front, left, right) on a virtual monitor.
 - [x] **Head-corrected 360° panorama.** `prepare.py --pano` builds a truck-aligned panorama from the extra views.
@@ -121,7 +125,8 @@ setup_display.py  virtual screen handling for setup.py
 layout.json       where each recorded view sits on the captured desktop
 multimon_config.sii  ETS2 multi-monitor views (front, left, right), copied into Documents\
 plot_history.py   training curves -> figures/
-docs/             setup guides (recording.md)
+docs/             setup guides (recording.md: recording and sharing)
+.github/          issue form for sharing recordings
 models/           trained weights + training history
 figures/          plots used in this README
 ```
@@ -139,7 +144,7 @@ Other welcome contributions:
 - testing `drive.py` on other setups and reporting how it behaves;
 - bug reports and fixes.
 
-To record data in the expected format, follow [docs/recording.md](docs/recording.md). **A contribution guide is coming soon** for how to share recordings. Until then, feel free to open an issue to say what you would like to work on, or to share data you already have.
+To share driving data, follow the [quick start](docs/recording.md#quick-start): set up once with `python setup.py`, record, upload the `.tar` files and send the link with the [*Share recordings* form](https://github.com/XPL0Z/ets2-autopilot/issues/new?template=share-recordings.yml). For anything else, feel free to open an issue to say what you would like to work on.
 
 ## License
 
