@@ -46,7 +46,9 @@ Any 16:9 main screen works: the virtual screen gets the same size, and the game 
 
 ## Recording
 
-Run from a terminal **on the Windows desktop** (over SSH the capture is black):
+**The easy way:** in the `python setup.py` window, click **Start recording**. The "Recording" box shows whether a session is being recorded and for how long, whether the game is paused, how many sessions were kept or dropped (and why), and the size of the current `.tar`. F9 and F10 keep working while you drive, the "Lane assist is ON" box is saved with the sessions, and "Open recordings folder" opens `recordings\`. Closing the window saves the current session first. While recording, the window stops moving the screens and `layout.json` around (the recorder keeps the game window in place itself).
+
+Or from a terminal **on the Windows desktop** (over SSH the capture is black):
 
 ```bat
 python record.py --check --layout layout.json   :: saves check_layout.jpg with every view outlined

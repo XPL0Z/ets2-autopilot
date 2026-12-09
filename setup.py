@@ -1,6 +1,7 @@
-"""Setup assistant for record.py: checks and fixes every step of docs/recording.md, in a window.
+"""Setup assistant for record.py: checks and fixes every step of docs/recording.md, in a window,
+and records from that window.
 
-    python setup.py                 open the setup window (Windows)
+    python setup.py                 open the setup and recording window (Windows)
     python setup.py --check         print the status of every setup step and exit
     python setup.py --fix all       fix every step that needs it (or: --fix plugin config ...)
     python setup.py --undo          back to normal play: game settings restored, virtual screen off
@@ -15,6 +16,11 @@ position) and can capture one frame with the views outlined, like `record.py --c
 open, it also keeps in place what depends on the screens (a screen plugged or unplugged, the game
 shrinking its window at startup): the virtual screen's size and place, layout.json and the game
 window. It never turns the virtual screen on and never edits the game files on its own.
+
+Its "Recording" box runs record.py's Recorder in the background: a start/stop button (F9/F10 keep
+working in game), the live state (recording, session length, game paused or not, sessions kept and
+dropped, current .tar size), the session events, the lane assist flag and the recordings folder.
+Sessions go to recordings/ next to this file. Closing the window saves the current session first.
 
 Only the standard library is needed to run the checks and open the window: the packages that
 record.py needs are among the things being checked.
@@ -34,6 +40,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -42,6 +49,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 LAYOUT = HERE / "layout.json"
+REC_DIR = HERE / "recordings"
 MULTIMON = HERE / "multimon_config.sii"
 
 ETS2_APPID = "227300"
@@ -592,6 +600,8 @@ def auto_fix(tried: set) -> list[str]:
     play"), installs nothing and leaves the game files alone. `tried` keeps the screen setups whose
     placement was already attempted, so a placement Windows refuses is not retried every tick."""
     done = []
+    if not WINDOWS:
+        return done
     real, virt = sd.real_and_virtual()
     if real is None or virt is None or not virt.attached:
         return done
@@ -657,6 +667,106 @@ def run_ui():
 
     bar = ttk.Frame(root)  # buttons at the bottom, packed last
     summary = ttk.Label(bar)
+
+    # --- recording: record.Recorder in a background thread, F9/F10 still work in game
+    recbox = ttk.LabelFrame(root, text="Recording")
+    recbox.pack(fill="x", **pad)
+    recbox.columnconfigure(0, weight=1)
+    rec = {"r": None, "t": None, "starting": False}
+    rec_events: queue.Queue = queue.Queue()
+    rec_state = tk.Label(recbox, text="Not recording", font=("Segoe UI", 16, "bold"), fg=colors["unknown"])
+    rec_state.grid(row=0, column=0, sticky="w", padx=10, pady=(6, 0))
+    rec_info = ttk.Label(recbox, text="")
+    rec_info.grid(row=1, column=0, columnspan=3, sticky="w", padx=10)
+    ttk.Label(recbox, wraplength=780, text="Drive in the interior camera (key 1). In game, F9 starts and stops "
+              "the recording: press it BEFORE switching to another camera. F10 ends the recorder.").grid(
+        row=2, column=0, columnspan=3, sticky="w", padx=10, pady=(4, 0))
+    lane_var = tk.BooleanVar(value=False)
+    ttk.Checkbutton(recbox, variable=lane_var, text="Lane assist is ON (saved with the sessions; keep it off)").grid(
+        row=3, column=0, sticky="w", padx=8, pady=2)
+    rec_log = tk.Listbox(recbox, height=4, activestyle="none")
+    rec_log.grid(row=4, column=0, columnspan=3, sticky="ew", padx=10, pady=(2, 8))
+
+    def rec_running() -> bool:
+        return rec["starting"] or (rec["t"] is not None and rec["t"].is_alive())
+
+    def rec_worker():
+        try:
+            import record
+            r = record.Recorder(LAYOUT if LAYOUT.exists() else None, REC_DIR, lane_var.get(), log=rec_events.put)
+            rec["r"] = r
+            r.start()
+            rec["starting"] = False
+            r.run()
+        except (Exception, SystemExit) as e:
+            rec_events.put(f"recorder stopped: {e}")
+        finally:
+            rec["starting"] = False
+
+    def rec_clicked():
+        r = rec["r"]
+        if rec["t"] is not None and rec["t"].is_alive() and r is not None:
+            r.toggle()
+        elif not rec["starting"]:
+            rec["starting"], rec["r"] = True, None
+            rec["t"] = threading.Thread(target=rec_worker, daemon=True)
+            rec["t"].start()
+
+    def open_recordings():
+        REC_DIR.mkdir(exist_ok=True)
+        os.startfile(REC_DIR)
+
+    rec_btn = ttk.Button(recbox, text="Start recording", width=18, command=rec_clicked)
+    rec_btn.grid(row=0, column=2, sticky="e", padx=10, pady=(6, 0))
+    ttk.Button(recbox, text="Open recordings folder", command=open_recordings).grid(
+        row=0, column=1, sticky="e", pady=(6, 0))
+    lane_var.trace_add("write", lambda *_: rec["r"] and rec["r"].set_lane_assist(lane_var.get()))
+
+    def rec_tick():
+        while True:
+            try:
+                msg = rec_events.get_nowait()
+            except queue.Empty:
+                break
+            rec_log.insert(0, f"{time.strftime('%H:%M:%S')}  {msg}")
+            rec_log.delete(50, "end")
+        r = rec["r"]
+        if rec["starting"]:
+            rec_state.config(text="Starting...", fg=colors["unknown"])
+            rec_btn.config(state="disabled")
+        elif r is not None and rec_running():
+            st = r.status()
+            if st["state"] == "REC":
+                rec_state.config(text=f"● Recording  {st['session_s']:.0f} s", fg=colors["missing"])
+            elif st["recording"]:
+                rec_state.config(text=f"Waiting: game {st['game']}", fg=colors["wrong"])
+            else:
+                rec_state.config(text="Not recording (F9 or the button to start)", fg=colors["unknown"])
+            speed = "" if st["speed_kmh"] != st["speed_kmh"] else f", {st['speed_kmh']:.0f} km/h"
+            rec_info.config(text=f"Game: {st['game']}{speed}   |   kept {st['saved']} session(s), "
+                                 f"{st['saved_s'] / 60:.1f} min   |   dropped {st['dropped']}   |   "
+                                 f"{st['shard']} {st['shard_mb']:.0f} MB")
+            rec_btn.config(text="Stop recording" if st["recording"] else "Start recording", state="normal")
+        else:
+            rec_state.config(text="Not recording", fg=colors["unknown"])
+            rec_btn.config(text="Start recording", state="normal")
+        root.after(200, rec_tick)
+
+    def on_close():
+        if not rec_running() or rec["r"] is None:
+            root.destroy()
+            return
+        rec["r"].quit()  # finishes and saves the current session
+        rec_state.config(text="Saving the last session...", fg=colors["wrong"])
+
+        def wait():
+            if rec_running():
+                root.after(200, wait)
+            else:
+                root.destroy()
+        wait()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
 
     # --- setup steps
     steps = ttk.LabelFrame(root, text="Setup")
@@ -777,7 +887,8 @@ def run_ui():
 
     def auto_tick():
         t = auto_thread["t"]
-        if auto_var.get() and not busy["on"] and (t is None or not t.is_alive()):
+        # not while recording: the recorder keeps the window in place, and moving screens would break it
+        if auto_var.get() and not busy["on"] and not rec_running() and (t is None or not t.is_alive()):
             def work():
                 if not lock.acquire(blocking=False):
                     return
@@ -902,6 +1013,7 @@ def run_ui():
     refresh_checks()
     refresh_live()
     auto_tick()
+    rec_tick()
     root.mainloop()
 
 
