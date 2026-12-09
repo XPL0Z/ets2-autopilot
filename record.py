@@ -222,6 +222,71 @@ def blinker(block: bytes) -> str:
     return "left" if block[OFF_BLINKER] else ("right" if block[OFF_BLINKER + 1] else "")
 
 
+# ---------------------------------------------------------------- input device and settings
+
+# controls.sii constants that change how the stick or wheel becomes the steering label
+STEER_CONSTANTS = ("c_steer_dz", "c_steer_func", "c_jisteer", "c_rsteersens", "c_asteersens", "c_relatsteer",
+                   "c_mousesteer", "c_msens", "c_throt_dz", "c_brake_dz", "c_ff_enabled", "c_ff_gain")
+STEER_CONFIG = ("g_steer_autocenter", "g_steer_anim_range")  # config_local.cfg
+
+
+def documents_dir() -> Path:
+    """The user's Documents folder, wherever Windows put it (it may be moved to OneDrive)."""
+    if sys.platform == "win32":
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0:  # CSIDL_PERSONAL
+            return Path(buf.value)
+    return Path.home() / "Documents"
+
+
+def input_settings(game_dir: Path | None = None) -> dict:
+    """Steering device and settings of the ETS2 profile used last, for the session metadata.
+
+    Recordings from different players can then be told apart, filtered or balanced. The profile is
+    the one whose controls.sii was written last (backup folders are skipped). "device_guess" is
+    derived from the steering binding: gamepad (Steam Input / XInput), directinput (a wheel or
+    a gamepad), mouse or keyboard."""
+    import re
+    game_dir = game_dir or documents_dir() / "Euro Truck Simulator 2"
+    files = [p for d in ("profiles", "steam_profiles") for p in (game_dir / d).glob("*/controls.sii")]
+    if not files:
+        return {"error": f"no controls.sii under {game_dir}"}
+    controls = max(files, key=lambda p: p.stat().st_mtime)
+    devices, inputs, constants = {}, {}, {}
+    for line in controls.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.search(r'"(device|input|constant) (\S+) (.*)"\s*$', line)
+        if not m:
+            continue
+        kind, name, value = m.group(1), m.group(2), m.group(3).strip("`")
+        if kind == "device" and value:
+            devices[name] = value
+        elif kind == "input":
+            inputs[name] = value
+        elif name in STEER_CONSTANTS:
+            constants[name] = float(value)
+    config = {}
+    cfg = controls.parent / "config_local.cfg"
+    if cfg.exists():
+        for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r'\s*uset (\S+) "(.*)"', line)
+            if m and m.group(1) in STEER_CONFIG:
+                config[m.group(1)] = m.group(2)
+    axis = inputs.get("j_steer", "")
+    device = devices.get(axis.split(".")[0], "") if axis else ""
+    if constants.get("c_mousesteer"):
+        guess = "mouse"
+    elif not device:
+        guess = "keyboard"
+    elif "steam" in device or "xinput" in device.lower():
+        guess = "gamepad"
+    elif device.startswith("di8"):
+        guess = "directinput"
+    else:
+        guess = "joystick"
+    return {"device_guess": guess, "steer_axis": axis, "steer_device": device, "devices": devices,
+            "profile": controls.parent.name, "steering": constants, "config": config}
+
+
 # ---------------------------------------------------------------- video writer
 
 class VideoWriter:
@@ -476,7 +541,9 @@ class Recorder:
                 elif self.recording:
                     frames = self.screen.grab()
                     if self.session is None:
-                        self.session = Session(self.tmp_root, self.sizes, dict(self.meta))
+                        # re-read at each session: the player may change the controls in between
+                        self.session = Session(self.tmp_root, self.sizes,
+                                               {**self.meta, "input_device": input_settings()})
                     self.session.add(frames, block)
                     if self.session.seconds >= MAX_SESSION_S:
                         self._end_session(f"{MAX_SESSION_S} s reached")
@@ -504,6 +571,9 @@ def run_record(args):
         sys.exit(str(e))
     print(f"views: {', '.join(f'{n} {w}x{h}' for n, (w, h) in rec.sizes.items())}")
     print(f"video: {'ffmpeg H.264' if shutil.which('ffmpeg') else 'OpenCV mp4v (ffmpeg not found)'}")
+    dev = input_settings()
+    print(f"steering: {dev.get('device_guess', '?')} ({dev.get('steer_device') or dev.get('error', '')}), "
+          f"profile settings: {dev.get('steering', {})}")
     print("\nReady. Drive in the interior camera (key 1). Lane assist should be OFF.")
     print("Press F9 to stop BEFORE switching to another camera: nothing detects it for you.")
     print("  F9  = start / stop recording     F10 = quit\n")

@@ -72,10 +72,25 @@ Each session is a group of files sharing one key inside a WebDataset `.tar`:
 |---|---|
 | `{key}.mp4` | main view, 1920×1080, 10 FPS (the same member as the dataset) |
 | `{key}.bin.zst` | one raw 32 KiB SCS telemetry block per frame, zstd-compressed |
-| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `view_angles`, `lane_assist`, `source` |
+| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `view_angles`, `lane_assist`, `input_device`, `source` |
 | `{key}.front.mp4`, `{key}.left.mp4`, `{key}.right.mp4` | extra views, 960×540, frame-aligned with the telemetry |
 
 `prepare.py` only reads the first three members, so these shards mix freely with the dataset shards.
+
+### Steering device and settings (`input_device`)
+
+The label is the truck's wheel angle, so recordings from a gamepad, a wheel or another player mix well. What differs is the driving feel: dead zone, sensitivity, non-linearity. To tell recordings apart (and filter or balance them), `record.py` reads the ETS2 profile used last at the start of every session and stores in the `.json`:
+
+| Key | Content |
+|---|---|
+| `device_guess` | `gamepad` (Steam Input or XInput), `directinput` (a wheel or a gamepad), `mouse` or `keyboard`, from the steering binding |
+| `steer_axis`, `steer_device` | the steering binding (`joy.x`) and the device behind it (`steam.fusion`, `di8.'{...}'`) |
+| `devices` | every input device of the profile |
+| `steering` | `controls.sii` constants: dead zone `c_steer_dz`, non-linearity `c_steer_func`, invert `c_jisteer`, sensitivities `c_rsteersens` / `c_asteersens`, relative steering `c_relatsteer`, mouse steering, pedal dead zones, force feedback |
+| `config` | `g_steer_autocenter` and `g_steer_anim_range` from `config_local.cfg` |
+| `profile` | the profile folder name |
+
+The settings are printed when `record.py` starts. Keep the same device and settings within one recording run.
 
 ### Telemetry labels in the `.npz`
 
