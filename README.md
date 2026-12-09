@@ -88,6 +88,8 @@ python record.py --layout layout.json           :: F9 starts/stops recording, F1
 
 The full setup (virtual monitor, game settings, view configuration) is in [docs/recording.md](docs/recording.md).
 
+`python prepare.py recordings/*.tar --split train --pano` turns the three views into a 360° panorama aligned with the truck (512×64). The views follow the driver's head, which ETS2 turns by up to 30–45° in curves. The panorama undoes that using the head angles from the telemetry. Details in [docs/recording.md](docs/recording.md#360-panorama-preparepy---pano).
+
 ## Current limitations
 
 - **The labels come partly from the game's own assistant.** The dataset was recorded with ETS2's lane assist on, so the model partly imitates the game AI rather than a human driver.
@@ -104,13 +106,14 @@ The full setup (virtual monitor, game settings, view configuration) is in [docs/
 - [ ] **Pause recording outside the interior camera**, where the extra views are wrong.
 - [ ] **Pretrained backbone.** Compare ResNet-18 / MobileNetV3 (ImageNet) against the PilotNet baseline.
 - [x] **Multi-view recording.** ETS2's multi-monitor mode renders three 120° cameras (front, left, right) on a virtual monitor.
-- [ ] **Multi-view model.** Let `prepare.py` extract the extra views and feed them to a multi-branch network.
+- [x] **Head-corrected 360° panorama.** `prepare.py --pano` builds a truck-aligned panorama from the extra views.
+- [ ] **Multi-view model.** Feed the panorama to the network next to (or instead of) the cropped driver's view.
 - [ ] **Temporal context** (frame stacking or a GRU), then throttle and brake outputs.
 
 ## Repository layout
 
 ```
-prepare.py        dataset shards (.tar) -> data/processed/{train,val}/*.npz
+prepare.py        dataset shards (.tar) -> data/processed/{train,val}/*.npz (+ 360 panorama with --pano)
 train.py          PilotNet definition + training loop
 drive.py          in-game inference, calibration and closed-loop steering (Windows)
 record.py         record your own sessions in the dataset format, with extra views (Windows)

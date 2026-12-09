@@ -342,6 +342,7 @@ def run_record(args):
     sizes = {n: (MAIN_SIZE if n == "main" else (w, h)) for n, (x, y, w, h) in screen.views.items()}
     meta = {"hfov_deg": float(layout["hfov_deg"]), "camera": "any", "views": sorted(sizes),
             "view_fov_deg": layout.get("view_fov_deg", {}),
+            "view_angles": layout.get("view_angles", {}),
             "lane_assist": args.lane_assist, "source": "record.py"}
     shards = ShardWriter(args.out)
     tmp_root = args.out / "_tmp"

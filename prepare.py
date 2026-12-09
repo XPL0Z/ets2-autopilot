@@ -9,13 +9,27 @@ For each session in the .tar (= one {key}.mp4 + {key}.bin.zst + {key}.json), wri
     speed     float32 (N,)  truck_f.speed in m/s
     paused    bool    (N,)  game paused
 
+With --pano, sessions recorded by record.py with the extra front/left/right views also get:
+    pano        uint8   (N, 64, 512, 3)  RGB 360-degree panorama aligned with the TRUCK,
+                                     -35..+10 degrees elevation, straight ahead in the middle
+    head_yaw    float32 (N,)  driver's head heading, degrees (+ = left)
+    head_pitch  float32 (N,)  driver's head pitch, degrees (+ = up)
+    pano_ok     bool    (N,)  False when the head looked so far up or down that the views no
+                              longer cover the panorama: leave those frames out of training
+The extra views are attached to the driver's head, which turns on its own in curves (up to
+30-45 degrees). The panorama undoes that rotation using the head angles from the telemetry, so
+column 0 always looks straight behind and the center column always looks straight ahead.
+Sessions without the extra views (e.g. the Hugging Face dataset) are extracted as before.
+
 Usage:
     .venv/bin/python prepare.py ets2-dataset/ets2-train-000000.tar --split train
     .venv/bin/python prepare.py ets2-dataset/ets2-val-000000.tar --split val
+    .venv/bin/python prepare.py recordings/ets2-own-*.tar --split train --pano
 """
 
 import argparse
 import json
+import os
 import struct
 import tarfile
 import tempfile
@@ -35,6 +49,7 @@ OFF_REVID = 40        # scs_values.telemetry_plugin_revision (uint32)
 OFF_PAUSED = 4        # paused (bool)
 OFF_TRUCK_F = 948     # truck_f: speed, engineRpm, userSteer, userThrottle, userBrake,
                       #          userClutch, gameSteer, gameThrottle, gameBrake, ...
+OFF_HEAD_ROT = 2036   # truck_fp.headOffset rotation: heading, pitch, roll (in turns)
 EXPECTED_REVID = 12
 
 # --- Crop (coordinates in the 1920x1080 frame) ---
@@ -44,10 +59,22 @@ CROP_Y = (290, 635)
 CROP_X = (240, 1680)
 OUT_W, OUT_H = 256, 64
 
+# --- Panorama ---
+# Orientation of each extra view relative to the driver's head (multimon_config.sii):
+# name: (heading deg, + = left; pitch deg, + = up; horizontal FOV deg). Sessions recorded with
+# a newer record.py carry their own values in the metadata ("view_angles", "view_fov_deg").
+DEFAULT_VIEWS = {"front": (0.0, -8.0, 120.0), "left": (120.0, -5.0, 120.0), "right": (-120.0, -5.0, 120.0)}
+PANO_W, PANO_H = 512, 64    # 0.7 degree per pixel
+PANO_ELEV = (-35.0, 10.0)   # vertical range of the panorama, degrees above the horizon
+# pano_ok is False when more than this share of the panorama, outside the sector straight behind
+# the truck, had to be filled in: the head looked too far up or down for the views to cover it.
+PANO_MAX_HOLES = 0.015
+PANO_REAR_DEG = 155.0       # |azimuth| beyond this is "straight behind" (small gaps there are normal)
+
 
 def parse_telemetry(raw: bytes) -> dict[str, np.ndarray]:
     n = len(raw) // BLOCK
-    out = {k: np.empty(n, np.float32) for k in ("steer", "throttle", "brake", "speed")}
+    out = {k: np.empty(n, np.float32) for k in ("steer", "throttle", "brake", "speed", "head_yaw", "head_pitch")}
     out["paused"] = np.empty(n, bool)
     for i in range(n):
         b = raw[i * BLOCK:(i + 1) * BLOCK]
@@ -57,6 +84,10 @@ def parse_telemetry(raw: bytes) -> dict[str, np.ndarray]:
         speed, _rpm, _us, _ut, _ub, _uc, steer, thr, brk = struct.unpack_from("<9f", b, OFF_TRUCK_F)
         out["speed"][i], out["steer"][i], out["throttle"][i], out["brake"][i] = speed, steer, thr, brk
         out["paused"][i] = b[OFF_PAUSED] != 0
+        yaw, pitch, _roll = struct.unpack_from("<3f", b, OFF_HEAD_ROT)
+        # SCS angles are in turns (1 = 360 deg), heading stored in [0, 1): wrap to [-180, 180)
+        out["head_yaw"][i] = ((yaw + 0.5) % 1.0 - 0.5) * 360.0
+        out["head_pitch"][i] = ((pitch + 0.5) % 1.0 - 0.5) * 360.0
     return out
 
 
@@ -69,23 +100,132 @@ def preprocess(frame_bgr: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
 
 
-def decode_video(mp4_bytes: bytes) -> np.ndarray:
-    # OpenCV needs a file path, so go through a temporary file.
-    with tempfile.NamedTemporaryFile(suffix=".mp4") as tmp:
-        tmp.write(mp4_bytes)
-        tmp.flush()
-        cap = cv2.VideoCapture(tmp.name)
+def read_video(mp4_bytes: bytes) -> list[np.ndarray]:
+    """Decode an mp4 held in memory into BGR frames. OpenCV needs a file path, so go through a
+    temporary file, closed before reading so this also works on Windows."""
+    fd, name = tempfile.mkstemp(suffix=".mp4")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(mp4_bytes)
+        cap = cv2.VideoCapture(name)
         frames = []
         while True:
             ok, f = cap.read()
             if not ok:
                 break
-            frames.append(preprocess(f))
+            frames.append(f)
         cap.release()
+    finally:
+        os.remove(name)
+    return frames
+
+
+def decode_video(mp4_bytes: bytes) -> np.ndarray:
+    frames = [preprocess(f) for f in read_video(mp4_bytes)]
     return np.stack(frames) if frames else np.empty((0, OUT_H, OUT_W, 3), np.uint8)
 
 
-def process_session(key: str, parts: dict[str, bytes], out_dir: Path) -> str:
+# ---------------------------------------------------------------- panorama
+
+def _rot_y(a):  # heading, + = turn left (camera space: +x right, +y up, -z forward)
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+
+
+def _rot_x(a):  # pitch, + = look up
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def pano_rays(width: int = PANO_W, height: int = PANO_H, elev=PANO_ELEV) -> np.ndarray:
+    """Cylinder rays in the truck frame, shape (H, W, 3). Column W/2 looks straight ahead, the
+    left half of the image is the left of the truck, both edges look straight behind."""
+    az = np.deg2rad(np.linspace(180, -180, width, endpoint=False))  # + = left of straight ahead
+    el = np.deg2rad(np.linspace(elev[1], elev[0], height))
+    az, el = np.meshgrid(az, el)
+    return np.stack([-np.sin(az), np.tan(el), -np.cos(az)], -1)
+
+
+def build_panorama(views: dict[str, np.ndarray], angles: dict[str, tuple], head_yaw: float,
+                   head_pitch: float, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """One truck-aligned panorama from the extra views of one frame (BGR in, BGR out), and the
+    mask of the pixels that no view covered (filled in from their neighbours).
+
+    Each view's orientation is the head orientation plus its own offsets (ETS2 adds heading and
+    pitch). A ray is taken from the view that sees it closest to its optical axis. The views'
+    positions are ignored (they all sit ~2.5 m in front of the head): exact for distant scenery,
+    slightly off for objects a few metres away."""
+    h, w = rays.shape[:2]
+    out = np.zeros((h, w, 3), np.uint8)
+    best = np.full((h, w), np.inf)
+    flat = rays.reshape(-1, 3)
+    for name, img in views.items():
+        yaw_v, pitch_v, fov = angles[name]
+        r = _rot_y(np.deg2rad(head_yaw + yaw_v)) @ _rot_x(np.deg2rad(head_pitch + pitch_v))
+        cam = flat @ r                       # = (R^T v) for every ray: truck frame -> camera frame
+        ih, iw = img.shape[:2]
+        f = (iw / 2) / np.tan(np.deg2rad(fov) / 2)
+        z = -cam[:, 2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            u = iw / 2 + f * cam[:, 0] / z
+            v = ih / 2 - f * cam[:, 1] / z
+        # 1 px of slack so rays exactly on the seam between two views are not lost
+        ok = (z > 1e-6) & (u >= -1) & (u <= iw) & (v >= -1) & (v <= ih)
+        dist = np.where(ok, (u - iw / 2) ** 2 + (v - ih / 2) ** 2, np.inf).reshape(h, w)
+        take = dist < best
+        if not take.any():
+            continue
+        mx = np.where(ok, u, 0).reshape(h, w).astype(np.float32)
+        my = np.where(ok, v, 0).reshape(h, w).astype(np.float32)
+        sampled = cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        out[take] = sampled[take]
+        best = np.minimum(best, dist)
+    # The views are tilted down, so their top corners leave small gaps where they meet: up to ~20
+    # degrees wide straight behind the truck (hidden by the trailer anyway) and 1-3 columns at
+    # +-60 degrees near the horizon. Fill them from the surrounding pixels.
+    holes = np.isinf(best)
+    if holes.any():
+        out = cv2.inpaint(out, holes.astype(np.uint8), 3, cv2.INPAINT_TELEA)
+    return out, holes
+
+
+def view_angles(meta: dict, names) -> dict[str, tuple]:
+    """Orientation of each extra view: from the session metadata when present, else defaults."""
+    angles = meta.get("view_angles", {})
+    fovs = meta.get("view_fov_deg", {})
+    out = {}
+    for n in names:
+        if n in angles:
+            out[n] = (float(angles[n][0]), float(angles[n][1]), float(fovs.get(n, DEFAULT_VIEWS[n][2])))
+        elif n in DEFAULT_VIEWS:
+            out[n] = DEFAULT_VIEWS[n]
+    return out
+
+
+def session_panorama(parts: dict[str, bytes], meta: dict, tel: dict, n: int):
+    """(pano, pano_ok) for a session with front/left/right views, else None."""
+    names = [n_ for n_ in ("front", "left", "right") if f"{n_}.mp4" in parts]
+    if len(names) < 3:
+        return None
+    angles = view_angles(meta, names)
+    frames = {name: read_video(parts[f"{name}.mp4"]) for name in names}
+    n = min(n, *(len(f) for f in frames.values()))
+    rays = pano_rays()
+    az = np.rad2deg(np.arctan2(-rays[0, :, 0], -rays[0, :, 2]))
+    not_rear = np.abs(az) < PANO_REAR_DEG
+    pano = np.empty((n, PANO_H, PANO_W, 3), np.uint8)
+    ok = np.empty(n, bool)
+    for i in range(n):
+        img, holes = build_panorama({k: v[i] for k, v in frames.items()}, angles,
+                                    float(tel["head_yaw"][i]), float(tel["head_pitch"][i]), rays)
+        pano[i] = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        ok[i] = holes[:, not_rear].mean() <= PANO_MAX_HOLES
+    return pano, ok
+
+
+# ---------------------------------------------------------------- shards
+
+def process_session(key: str, parts: dict[str, bytes], out_dir: Path, pano: bool = False) -> str:
     meta = json.loads(parts["json"])
     if meta.get("plugin_revid") != EXPECTED_REVID:
         return f"skipped (plugin_revid={meta.get('plugin_revid')})"
@@ -94,13 +234,26 @@ def process_session(key: str, parts: dict[str, bytes], out_dir: Path) -> str:
     n = min(len(frames), len(tel["steer"]))
     if len(frames) != len(tel["steer"]):
         print(f"  ! {key}: {len(frames)} frames vs {len(tel['steer'])} telemetry samples, truncated to {n}")
-    np.savez_compressed(out_dir / f"{key}.npz", frames=frames[:n], **{k: v[:n] for k, v in tel.items()})
-    return f"{n} frames"
+    extra = {}
+    if pano:
+        res = session_panorama(parts, meta, tel, n)
+        if res is not None:
+            n = min(n, len(res[0]))
+            extra["pano"], extra["pano_ok"] = res
+    keep = ("steer", "throttle", "brake", "speed", "paused") + (("head_yaw", "head_pitch") if extra else ())
+    np.savez_compressed(out_dir / f"{key}.npz", frames=frames[:n], **{k: tel[k][:n] for k in keep},
+                        **{k: v[:n] for k, v in extra.items()})
+    if not extra:
+        return f"{n} frames"
+    bad = int((~extra["pano_ok"][:n]).sum())
+    return f"{n} frames + 360 panorama" + (f" ({bad} with head looking too far up/down: pano_ok=False)" if bad else "")
 
 
-def iter_sessions(tar_path: Path):
+def iter_sessions(tar_path: Path, extra_views: bool = False):
     """Stream the .tar and yield (key, {ext: bytes}) as soon as a session is complete.
-    Tolerates a truncated .tar (partial download): the last incomplete session is skipped."""
+    Tolerates a truncated .tar (partial download): the last incomplete session is skipped.
+    With extra_views, the {key}.<view>.mp4 members written by record.py are kept too; they
+    follow the json member, so a session is yielded once the next key starts or the tar ends."""
     needed = {"mp4", "bin.zst", "json"}
     pending: dict[str, dict[str, bytes]] = {}
     try:
@@ -110,15 +263,21 @@ def iter_sessions(tar_path: Path):
                     continue
                 name = Path(m.name).name  # never reuse the path stored in the .tar on disk
                 key, _, ext = name.partition(".")
-                if ext not in needed:
+                if ext not in needed and not (extra_views and ext.endswith(".mp4")):
                     continue
+                if extra_views:
+                    for k in [k for k in pending if k != key and pending[k].keys() >= needed]:
+                        yield k, pending.pop(k)
                 pending.setdefault(key, {})[ext] = tar.extractfile(m).read()
-                if pending[key].keys() == needed:
+                if not extra_views and pending[key].keys() == needed:
                     yield key, pending.pop(key)
     except (tarfile.ReadError, EOFError) as e:
         print(f"  ! end of {tar_path.name} unreadable ({e}): truncated archive, stopping here")
-    for key in pending:
-        print(f"  ! incomplete session skipped: {key}")
+    for key, parts in pending.items():
+        if extra_views and parts.keys() >= needed:
+            yield key, parts
+        else:
+            print(f"  ! incomplete session skipped: {key}")
 
 
 def main():
@@ -126,17 +285,19 @@ def main():
     ap.add_argument("tars", nargs="+", type=Path)
     ap.add_argument("--split", required=True, choices=["train", "val"])
     ap.add_argument("--out", type=Path, default=Path("data/processed"))
+    ap.add_argument("--pano", action="store_true",
+                    help="also build the head-corrected 360-degree panorama from record.py's extra views")
     args = ap.parse_args()
 
     out_dir = args.out / args.split
     out_dir.mkdir(parents=True, exist_ok=True)
     for tar_path in args.tars:
         print(f"== {tar_path}")
-        for key, parts in iter_sessions(tar_path):
+        for key, parts in iter_sessions(tar_path, extra_views=args.pano):
             if (out_dir / f"{key}.npz").exists():
                 print(f"  {key}: already done")
                 continue
-            print(f"  {key}: {process_session(key, parts, out_dir)}", flush=True)
+            print(f"  {key}: {process_session(key, parts, out_dir, pano=args.pano)}", flush=True)
 
 
 if __name__ == "__main__":

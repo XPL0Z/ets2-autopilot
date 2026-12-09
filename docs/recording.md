@@ -61,10 +61,45 @@ Each session is a group of files sharing one key inside a WebDataset `.tar`:
 |---|---|
 | `{key}.mp4` | main view, 1920×1080, 10 FPS (the same member as the dataset) |
 | `{key}.bin.zst` | one raw 32 KiB SCS telemetry block per frame, zstd-compressed |
-| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `lane_assist`, `source` |
+| `{key}.json` | `plugin_revid`, `sdk_version_*`, `hfov_deg`, plus `views`, `view_fov_deg`, `view_angles`, `lane_assist`, `source` |
 | `{key}.front.mp4`, `{key}.left.mp4`, `{key}.right.mp4` | extra views, 960×540, frame-aligned with the telemetry |
 
 `prepare.py` only reads the first three members, so these shards mix freely with the dataset shards.
+
+## 360° panorama (`prepare.py --pano`)
+
+```bash
+python prepare.py recordings/ets2-own-*.tar --split train --pano
+```
+
+For sessions that have the `front`, `left` and `right` views, each `.npz` also gets:
+
+| Array | Shape | Content |
+|---|---|---|
+| `pano` | (N, 64, 512, 3) uint8 | RGB panorama around the truck, 0.7° per pixel, from 35° below to 10° above the horizon |
+| `head_yaw` | (N,) float32 | driver's head heading in degrees (+ = left), from `truck_fp.headOffset` |
+| `head_pitch` | (N,) float32 | driver's head pitch in degrees (+ = up), about −9° by default |
+| `pano_ok` | (N,) bool | `False` when more than 1.5% of the panorama outside the rear sector had to be filled in, because the head looked too far up or down (outside about −18° to +4°) for the views to cover it: leave those frames out of training |
+
+The middle column looks straight ahead of the truck, the left half is the left side, and both edges look straight behind. Sessions without extra views (like the Hugging Face dataset) are extracted as before.
+
+**Why a corrected panorama.** The extra views are attached to the driver's head, and ETS2 turns the head on its own in curves, by up to 30–45°. Without correction, the "front" view does not look straight ahead exactly when it matters most. The telemetry records the head angles in every frame, so `prepare.py` undoes the rotation: each panorama pixel is a fixed direction relative to the truck, rotated into the head frame and looked up in whichever view sees it closest to its center.
+
+```
+truck direction (azimuth, elevation)
+      │  rotate by the head (yaw, pitch) from the telemetry
+      ▼
+head-frame direction ──► front / left / right camera (heading, pitch, 120° FOV) ──► pixel
+```
+
+**How well it works.** On a real 41 s session with 12 head turns of 4–11°, the uncorrected panorama jumped by about 7° on each turn. The corrected one moved by 1.3° on average, close to the truck's own rotation in those curves. Head telemetry and video are in sync (no frame lag).
+
+**Limits.**
+
+- The cameras sit about 2.5 m in front of the head and swing with it. The panorama ignores this: exact for distant scenery, a little off for objects a few metres away.
+- The views are tilted down, so their top corners leave gaps where they meet: up to about 20° wide straight behind the truck (hidden by the trailer anyway) and 1–3 columns at ±60° near the horizon. They are filled from neighbouring pixels.
+- In one session, the head heading read 31° for the first 2 seconds while the image did not move, then dropped to 0. Treat the first seconds of a session with care.
+- The view orientations are stored by `record.py` in the session metadata (`view_angles`, `view_fov_deg`). Older recordings use the defaults of `multimon_config.sii`.
 
 ## ETS2 multimon facts (measured, version 1.62)
 
@@ -74,6 +109,7 @@ Some of these contradict the official [multimon documentation](https://eurotruck
 - At most **4 views** are rendered (main + 3). A 5th one stays black.
 - `normalized_y` is measured from the **top** of the window.
 - Camera offsets are relative to the **active camera**: `+z` is backwards (negative is forward), positive `pitch_offset` looks up, positive `heading_offset` turns left.
+- In the interior camera, the active camera is the driver's head. The extra views follow the seat position (`truck_fp.headOffset` x/y/z, recorded in every frame) and turn with the head (`headOffset` rotation, corrected by `prepare.py --pano`).
 - The extra views do not draw your own truck, so side cameras see "through" the trailer.
 - The game shrinks its window back to the main monitor at startup and on `multimon reload`. `record.py` moves it back to `game_window` from `layout.json`.
 
