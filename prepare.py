@@ -49,6 +49,7 @@ OFF_REVID = 40        # scs_values.telemetry_plugin_revision (uint32)
 OFF_PAUSED = 4        # paused (bool)
 OFF_TRUCK_F = 948     # truck_f: speed, engineRpm, userSteer, userThrottle, userBrake,
                       #          userClutch, gameSteer, gameThrottle, gameBrake, ...
+OFF_WIPERS = 1577     # truck_b.wipers (bool): a proxy for rain, which the SDK does not give
 OFF_BLINKER = 1578    # truck_b.blinkerLeftActive, blinkerRightActive (lever state, bool each;
                       # blinkerLeftOn/RightOn at 1580/1581 are the flashing lamps)
 OFF_HAZARD = 1588     # truck_b.lightsHazard (bool)
@@ -78,7 +79,7 @@ PANO_REAR_DEG = 155.0       # |azimuth| beyond this is "straight behind" (small 
 def parse_telemetry(raw: bytes) -> dict[str, np.ndarray]:
     n = len(raw) // BLOCK
     out = {k: np.empty(n, np.float32) for k in ("steer", "throttle", "brake", "speed", "head_yaw", "head_pitch")}
-    for k in ("paused", "blinker_left", "blinker_right", "hazard"):
+    for k in ("paused", "blinker_left", "blinker_right", "hazard", "wipers"):
         out[k] = np.empty(n, bool)
     for i in range(n):
         b = raw[i * BLOCK:(i + 1) * BLOCK]
@@ -90,6 +91,7 @@ def parse_telemetry(raw: bytes) -> dict[str, np.ndarray]:
         out["paused"][i] = b[OFF_PAUSED] != 0
         out["blinker_left"][i], out["blinker_right"][i] = b[OFF_BLINKER] != 0, b[OFF_BLINKER + 1] != 0
         out["hazard"][i] = b[OFF_HAZARD] != 0
+        out["wipers"][i] = b[OFF_WIPERS] != 0
         yaw, pitch, _roll = struct.unpack_from("<3f", b, OFF_HEAD_ROT)
         # SCS angles are in turns (1 = 360 deg), heading stored in [0, 1): wrap to [-180, 180)
         out["head_yaw"][i] = ((yaw + 0.5) % 1.0 - 0.5) * 360.0
@@ -246,7 +248,7 @@ def process_session(key: str, parts: dict[str, bytes], out_dir: Path, pano: bool
         if res is not None:
             n = min(n, len(res[0]))
             extra["pano"], extra["pano_ok"] = res
-    keep = ("steer", "throttle", "brake", "speed", "paused", "blinker_left", "blinker_right", "hazard") + \
+    keep = ("steer", "throttle", "brake", "speed", "paused", "blinker_left", "blinker_right", "hazard", "wipers") + \
         (("head_yaw", "head_pitch") if extra else ())
     np.savez_compressed(out_dir / f"{key}.npz", frames=frames[:n], **{k: tel[k][:n] for k in keep},
                         **{k: v[:n] for k, v in extra.items()})
