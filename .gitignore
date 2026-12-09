@@ -5,8 +5,11 @@ __pycache__/
 # Dataset and extracted data (tens of GB, see README)
 ets2-dataset/
 data/
+recordings/
+recordings_test/
 
 # Training logs and local experiments
+models/*/
 models/*.log
 models/pilotnet_cpu_16sessions.pt
 
