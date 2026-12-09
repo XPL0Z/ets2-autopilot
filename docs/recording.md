@@ -19,14 +19,16 @@
 
 ## How it works
 
-ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures the whole desktop and cuts it into views as described in `layout.json`.
+ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures the 3840×1080 rectangle covered by the game window (`capture` in `layout.json`) and cuts it into views as described there. The PC's other screens, if any, are not captured.
 
 ## Setup (Windows, once)
 
 1. **Telemetry plugin.** Install [`scs-telemetry.dll`](https://github.com/RenCloud/scs-sdk-plugin) (revision 12) into `<ETS2>\bin\win_x64\plugins\`.
 2. **Python packages.** `pip install mss opencv-python numpy`, plus `pip install zstandard` on Python 3.13 or older (3.14 has `compression.zstd` built in).
 3. **ffmpeg** (recommended, gives H.264 like the dataset): `winget install Gyan.FFmpeg`. Without it, videos fall back to OpenCV `mp4v`.
-4. **Virtual monitor.** Install [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (its `Community Scripts/silent-install.ps1` works from an admin PowerShell). In Windows display settings, choose **Extend**, set the virtual screen to **1920×1080** and place it **to the right** of the main screen. `Win+P` → *PC screen only* turns it off again.
+4. **Virtual monitor.** Install [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (its `Community Scripts/silent-install.ps1` works from an admin PowerShell). In Windows display settings, choose **Extend**, set the virtual screen to **1920×1080** and place it **to the right** of the main screen, top edges aligned. `Win+P` → *PC screen only* turns it off again.
+   - The main display must be the real screen you play on (1920×1080), not the virtual one ("Make this my main display").
+   - With more screens, keep the virtual screen directly right of the main one and put the other screens elsewhere (left, above or below). They are not captured. `setup.py` recognizes the virtual screen by its adapter name, *Virtual Display Driver*, so another virtual adapter (Parsec, ...) is left alone.
 5. **Game settings.** With the game closed, set these in `Documents\Euro Truck Simulator 2\config.cfg`:
    ```
    uset r_multimon_mode "4"

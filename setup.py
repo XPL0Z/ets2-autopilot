@@ -34,6 +34,9 @@ PLUGIN = Path("bin", "win_x64", "plugins", "scs-telemetry.dll")
 CONFIG_VALUES = {"r_multimon_mode": "4", "r_fullscreen": "0", "r_windowed_borderless": "1",
                  "r_mode_width": "3840", "r_mode_height": "1080"}
 SCREEN = (1920, 1080)  # size of the real and of the virtual screen
+# Display adapter names of the virtual monitor driver (Windows display settings > Advanced display).
+# Other virtual adapters (Parsec, ...) are on purpose not in the list: they are left alone.
+VIRTUAL_ADAPTERS = ("Virtual Display Driver", "IddSampleDriver")
 
 # SCS telemetry shared memory (same offsets as record.py)
 TELEMETRY_NAME = "Local\\SCSTelemetry"
@@ -63,8 +66,13 @@ if WINDOWS:
     except (AttributeError, OSError):
         ctypes.windll.user32.SetProcessDPIAware()
 
-    class MONITORINFO(ctypes.Structure):
-        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+    class MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD),
+                    ("szDevice", wt.WCHAR * 32)]
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [("cb", wt.DWORD), ("DeviceName", wt.WCHAR * 32), ("DeviceString", wt.WCHAR * 128),
+                    ("StateFlags", wt.DWORD), ("DeviceID", wt.WCHAR * 128), ("DeviceKey", wt.WCHAR * 128)]
 
 
 def documents_dir() -> Path:
@@ -118,34 +126,66 @@ class Monitor:
     width: int
     height: int
     primary: bool
+    adapter: str = ""  # display adapter name, e.g. "NVIDIA GeForce ..." or "Virtual Display Driver"
 
     @property
     def right(self) -> int:
         return self.left + self.width
+
+    @property
+    def virtual(self) -> bool:
+        return any(name.lower() in self.adapter.lower() for name in VIRTUAL_ADAPTERS)
+
+    def describe(self) -> str:
+        return f"{self.adapter or 'screen'} {self.width}x{self.height} at ({self.left}, {self.top})"
+
+
+def adapter_names() -> dict[str, str]:
+    """Display device name (\\\\.\\DISPLAY3) -> adapter name."""
+    out, i = {}, 0
+    while True:
+        dev = DISPLAY_DEVICEW(cb=ctypes.sizeof(DISPLAY_DEVICEW))
+        if not ctypes.windll.user32.EnumDisplayDevicesW(None, i, ctypes.byref(dev), 0):
+            return out
+        out[dev.DeviceName] = dev.DeviceString
+        i += 1
 
 
 def monitors() -> list[Monitor]:
     if not WINDOWS:
         return []
     out = []
+    adapters = adapter_names()
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
     def enum(hmon, _hdc, _rect, _):
-        info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        info = MONITORINFOEXW(cbSize=ctypes.sizeof(MONITORINFOEXW))
         ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(info))
         r = info.rcMonitor
-        out.append(Monitor(r.left, r.top, r.right - r.left, r.bottom - r.top, bool(info.dwFlags & 1)))
+        out.append(Monitor(r.left, r.top, r.right - r.left, r.bottom - r.top, bool(info.dwFlags & 1),
+                           adapters.get(info.szDevice, "")))
         return True
 
     ctypes.windll.user32.EnumDisplayMonitors(None, None, enum, 0)
     return out
 
 
-def virtual_monitor(mons: list[Monitor]) -> tuple[Monitor | None, Monitor | None]:
-    """(main screen, screen placed right of it)."""
+def find_screens(mons: list[Monitor]) -> tuple[Monitor | None, Monitor | None]:
+    """(main screen, virtual screen). The main screen is the primary one. The virtual screen is
+    found by its adapter name, wherever it is placed, so that a real second screen is never taken
+    for it. Only if Windows gave no adapter names at all is the screen right of the main one used."""
     main = next((m for m in mons if m.primary), None)
-    right = next((m for m in mons if main and not m.primary and m.left == main.right and m.top == main.top), None)
-    return main, right
+    if main is None:
+        return None, None
+    virt = next((m for m in mons if m.virtual and m is not main), None)
+    if virt is None and not any(m.adapter for m in mons):
+        virt = next((m for m in mons if m is not main and m.left == main.right and m.top == main.top), None)
+    return main, virt
+
+
+def capture_rect(main: Monitor, virt: Monitor) -> dict[str, int]:
+    """Desktop rectangle covered by the game window: the main screen and the virtual one."""
+    return {"left": main.left, "top": main.top, "width": main.width + virt.width, "height": main.height}
 
 
 def game_window_rect() -> tuple[int, int, int, int] | None:
@@ -251,19 +291,33 @@ def check_monitor() -> Check:
     if not WINDOWS:
         return Check("monitor", title, "unknown", "Windows only")
     mons = monitors()
-    main, right = virtual_monitor(mons)
+    main, virt = find_screens(mons)
     if main is None:
         return Check("monitor", title, "unknown", "no screen found (no desktop session?)")
+    if main.virtual:
+        return Check("monitor", title, "wrong", "the virtual screen is the main display: in Windows display "
+                     "settings, select your real screen and tick \"Make this my main display\"")
     if (main.width, main.height) != SCREEN:
         return Check("monitor", title, "wrong",
                      f"main screen is {main.width}x{main.height}, only 1920x1080 is supported")
-    if right is None:
+    if virt is None:
         if len(mons) > 1:
-            return Check("monitor", title, "wrong", "a second screen exists but not right of the main one")
+            return Check("monitor", title, "missing", "no Virtual Display Driver screen among the "
+                         f"{len(mons)} screens (install it, Extend mode)")
         return Check("monitor", title, "missing", "no second screen (Virtual Display Driver, Extend mode)")
-    if (right.width, right.height) != SCREEN:
-        return Check("monitor", title, "wrong", f"screen right of the main one is {right.width}x{right.height}, need 1920x1080")
-    return Check("monitor", title, "ok", f"1920x1080 right of the main screen")
+    if (virt.width, virt.height) != SCREEN:
+        return Check("monitor", title, "wrong", f"virtual screen is {virt.width}x{virt.height}, need 1920x1080")
+    if (virt.left, virt.top) != (main.right, main.top):
+        msg = (f"virtual screen is at ({virt.left}, {virt.top}): place it right of the main screen, "
+               "top edges aligned")
+        blocker = next((m for m in mons if m is not virt and m.left == main.right and m.top < main.top + main.height
+                        and m.top + m.height > main.top), None)
+        if blocker:
+            msg += f", and move the {blocker.describe()} elsewhere (left or below)"
+        return Check("monitor", title, "wrong", msg)
+    others = len(mons) - 2
+    return Check("monitor", title, "ok", "1920x1080 right of the main screen"
+                 + (f" ({others} other screen(s), not captured)" if others else ""))
 
 
 def read_config(path: Path) -> dict[str, str]:
@@ -314,13 +368,15 @@ def check_layout() -> Check:
     if not WINDOWS:
         return Check("layout", title, "unknown", "Windows only")
     mons = monitors()
-    main, right = virtual_monitor(mons)
-    if main is None or right is None:
+    main, right = find_screens(mons)
+    if main is None or right is None or check_monitor().status != "ok":
         return Check("layout", title, "unknown", "needs the virtual monitor first")
-    if layout.get("capture", {}).get("monitor") != 0:
-        return Check("layout", title, "wrong", 'capture must be {"monitor": 0} (all screens)')
-    # mss monitor 0 = bounding box of all screens; view rectangles are relative to it
-    ox, oy = min(m.left for m in mons), min(m.top for m in mons)
+    # only the main + virtual screens are captured: the PC's other screens neither cost capture
+    # time nor shift the views, which are relative to this rectangle
+    want_capture = capture_rect(main, right)
+    if layout.get("capture") != want_capture:
+        return Check("layout", title, "wrong", f"capture must be {json.dumps(want_capture)} (main + virtual screen)")
+    ox, oy = want_capture["left"], want_capture["top"]
     problems = []
     want_window = [main.left, main.top, main.width + right.width, main.height]
     if layout.get("game_window") != want_window:
