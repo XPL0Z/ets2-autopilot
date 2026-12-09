@@ -257,18 +257,18 @@ def parse_multimon(path: Path) -> list[dict]:
 
 def build_layout(real, old: dict) -> dict:
     """layout.json for the current screens: the game window covers the real screen and the virtual
-    one right of it, and each view is where multimon_config.sii puts it in that window."""
-    attached = [d for d in sd.displays() if d.attached]
-    ox, oy = min(d.left for d in attached), min(d.top for d in attached)  # mss monitor 0 origin
+    one right of it, and each view is where multimon_config.sii puts it in that window. Only that
+    window is captured: the PC's other screens cost no capture time and do not shift the views."""
     gw, gh = 2 * real.width, real.height
     views, fovs, angles = {}, {}, {}
     for v in parse_multimon(MULTIMON):
         x, y, w, h = v["rect"]
-        views[v["name"]] = [real.left - ox + round(x * gw), real.top - oy + round(y * gh), round(w * gw), round(h * gh)]
+        views[v["name"]] = [round(x * gw), round(y * gh), round(w * gw), round(h * gh)]
         if v["name"] != "main":
             fovs[v["name"]] = round(v["fov"]) if v["fov"] else 90
             angles[v["name"]] = [round(v["heading"]), round(v["pitch"])]
-    return {"capture": {"monitor": 0}, "hfov_deg": old.get("hfov_deg", 71.0),
+    capture = {"left": real.left, "top": real.top, "width": gw, "height": gh}
+    return {"capture": capture, "hfov_deg": old.get("hfov_deg", 71.0),
             "game_window": [real.left, real.top, gw, gh], "view_fov_deg": fovs, "views": views,
             "view_angles": angles}
 
