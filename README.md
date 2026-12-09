@@ -40,7 +40,7 @@ The trained weights are in `models/pilotnet.pt` (1.2 MB) and the per-epoch histo
 
 ## Usage
 
-Requires **Python 3.14** (`prepare.py` uses the stdlib `compression.zstd` module). Install PyTorch separately, as explained in `requirements.txt`.
+Requires **Python 3.14** (`prepare.py` uses the stdlib `compression.zstd` module; on 3.13 or older, `pip install zstandard`). Install PyTorch separately, as explained in `requirements.txt`.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate

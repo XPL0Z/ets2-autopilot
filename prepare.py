@@ -19,8 +19,12 @@ import json
 import struct
 import tarfile
 import tempfile
-from compression import zstd  # stdlib since Python 3.14
 from pathlib import Path
+
+try:
+    from compression import zstd  # stdlib since Python 3.14
+except ImportError:  # Python <= 3.13: pip install zstandard
+    import zstandard as zstd
 
 import cv2
 import numpy as np
