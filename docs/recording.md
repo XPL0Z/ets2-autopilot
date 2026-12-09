@@ -19,7 +19,7 @@
 
 ## How it works
 
-ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures the whole desktop and cuts it into views as described in `layout.json`.
+ETS2 has a custom multi-monitor mode (`r_multimon_mode 4`) that renders several cameras into one game window, each described in `Documents\Euro Truck Simulator 2\multimon_config.sii`. A **virtual monitor** is added to the right of the real one, and the game window is stretched over both (3840×1080). The driver's view lands on the real screen. The extra cameras land on the virtual screen, which nobody sees. `record.py` captures only the game window's rectangle (`capture` in `layout.json`) and cuts it into views as described there. The PC's other screens, if any, are not captured.
 
 ## Setup (Windows, once)
 
