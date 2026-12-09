@@ -90,6 +90,8 @@ The full setup (virtual monitor, game settings, view configuration) is in [docs/
 
 `python prepare.py recordings/*.tar --split train --pano` turns the three views into a 360° panorama aligned with the truck (512×64). The views follow the driver's head, which ETS2 turns by up to 30–45° in curves. The panorama undoes that using the head angles from the telemetry. Details in [docs/recording.md](docs/recording.md#360-panorama-preparepy---pano).
 
+Before uploading, `python compress.py recordings/*.tar --verify` re-encodes the videos in AV1 into `recordings_compressed/` (about 5× smaller, still readable by `prepare.py`). It needs ffmpeg with `libsvtav1`.
+
 ## Current limitations
 
 - **The labels come partly from the game's own assistant.** The dataset was recorded with ETS2's lane assist on, so the model partly imitates the game AI rather than a human driver.
@@ -118,6 +120,7 @@ drive.py          in-game inference, calibration and closed-loop steering (Windo
 record.py         record your own sessions in the dataset format, with extra views (Windows)
 setup.py          setup assistant for record.py: checks and fixes every setup step (Windows)
 setup_display.py  virtual screen handling for setup.py
+compress.py       re-encode recorded shards in AV1 before uploading them
 layout.json       where each recorded view sits on the captured desktop
 multimon_config.sii  ETS2 multi-monitor views (front, left, right), copied into Documents\
 plot_history.py   training curves -> figures/
