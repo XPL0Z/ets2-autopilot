@@ -7,7 +7,9 @@ Each session (15 to 90 s of continuous driving) is written into a WebDataset .ta
     {key}.<view>.mp4    one extra video per extra view (front, left, right)
 prepare.py only looks at the first three members, so the shards stay readable by it.
 
-The main view is simply what is on screen, whatever camera you drive with. The views meant for
+The main view is simply what is on screen. Drive in the interior camera (key 1): ETS2 does not tell
+which camera is active (not in the telemetry either), so nothing pauses the recording for you. Press
+F9 to stop before switching camera, and F9 again once back in the interior camera. The views meant for
 training are the extra ones (front, left, right: 3 x 120 deg = 360 deg around the truck) that
 ETS2 renders in its multi-monitor mode. Each one is a rectangle of the captured screen, described
 in a layout file:
@@ -362,7 +364,7 @@ def run_record(args):
     if tel.block() is None:
         sys.exit("telemetry unavailable: install scs-telemetry.dll (revision 12) and load a game")
     sizes = {n: (MAIN_SIZE if n == "main" else (w, h)) for n, (x, y, w, h) in screen.views.items()}
-    meta = {"hfov_deg": float(layout["hfov_deg"]), "camera": "any", "views": sorted(sizes),
+    meta = {"hfov_deg": float(layout["hfov_deg"]), "camera": "interior", "views": sorted(sizes),
             "view_fov_deg": layout.get("view_fov_deg", {}),
             "view_angles": layout.get("view_angles", {}),
             "lane_assist": args.lane_assist, "source": "record.py"}
@@ -371,7 +373,8 @@ def run_record(args):
     tmp_root.mkdir(parents=True, exist_ok=True)
     print(f"views: {', '.join(f'{n} {w}x{h}' for n, (w, h) in sizes.items())}")
     print(f"video: {'ffmpeg H.264' if shutil.which('ffmpeg') else 'OpenCV mp4v (ffmpeg not found)'}")
-    print("\nReady. Drive with any camera. Lane assist should be OFF.")
+    print("\nReady. Drive in the interior camera (key 1). Lane assist should be OFF.")
+    print("Press F9 to stop BEFORE switching to another camera: nothing detects it for you.")
     print("  F9  = start / stop recording     F10 = quit\n")
 
     recording, session, saved = False, None, 0

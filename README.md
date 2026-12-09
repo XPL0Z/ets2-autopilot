@@ -103,7 +103,6 @@ The full setup (virtual monitor, game settings, view configuration) is in [docs/
 - [ ] **Direct input plugin.** Write an SCS SDK *input* plugin (`scs_input_init`) that registers a virtual device whose axes are fed from shared memory. That gives absolute, exact steering with no controller emulation.
 - [x] **Own recordings.** `record.py` records screen and telemetry in the dataset format ([docs/recording.md](docs/recording.md)).
 - [ ] **Contribution guide** so others can share recordings.
-- [ ] **Pause recording outside the interior camera**, where the extra views are wrong.
 - [ ] **Pretrained backbone.** Compare ResNet-18 / MobileNetV3 (ImageNet) against the PilotNet baseline.
 - [x] **Multi-view recording.** ETS2's multi-monitor mode renders three 120° cameras (front, left, right) on a virtual monitor.
 - [x] **Head-corrected 360° panorama.** `prepare.py --pano` builds a truck-aligned panorama from the extra views.

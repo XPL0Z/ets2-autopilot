@@ -54,7 +54,7 @@ python record.py --layout layout.json           :: F9 starts/stops recording, F1
 python record.py --layout layout.json --seconds 60   :: records 60 s without hotkeys
 ```
 
-- Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around.
+- Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around. **Press F9 before switching to another camera**, and F9 again once back in the interior camera: nothing detects the camera for you (see Known limitations).
 - Turn **lane assist off**, so the labels come from you and not from the game.
 - A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
@@ -121,7 +121,7 @@ Some of these contradict the official [multimon documentation](https://eurotruck
 
 ## Known limitations
 
-- Recording outside the interior camera produces wrong extra views. Nothing detects the active camera yet.
+- Recording outside the interior camera produces wrong extra views, and pausing is up to you (F9). Automatic detection was measured and dropped: no telemetry value tells the active camera (the head offset is the same in every camera), and watching the camera keys missed 10 of 13 switches. A rule on the main view's dark roof and dashboard reached 99 % in daylight with one truck, but would need checking at night and with other cabins.
 - With `r_multimon_mode 4`, the game starts in a squeezed window until `record.py` (or `--check`) stretches it.
 - The three extra views cost some FPS, not measured yet.
 - On a laptop, about 5–10 % of frames are captured slightly late. Frames and telemetry stay paired one to one.
