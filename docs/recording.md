@@ -58,6 +58,7 @@ python record.py --layout layout.json --seconds 60   :: records 60 s without hot
 
 - Drive in the **interior camera (key 1)**: the extra views are attached to the active camera, so other cameras move them around. **Press F9 before switching to another camera**, and F9 again once back in the interior camera: nothing detects the camera for you (see Known limitations).
 - Turn **lane assist off**, so the labels come from you and not from the game.
+- **Use the turn signals** like on a real road: before every turn, exit, lane change and roundabout exit. They are recorded with the rest of the telemetry and tell the model where you meant to go at an intersection. The current state shows in the status line (`left`, `right`, `hazard`).
 - A session is cut when the game pauses, when telemetry is lost, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
 
@@ -73,6 +74,17 @@ Each session is a group of files sharing one key inside a WebDataset `.tar`:
 | `{key}.front.mp4`, `{key}.left.mp4`, `{key}.right.mp4` | extra views, 960×540, frame-aligned with the telemetry |
 
 `prepare.py` only reads the first three members, so these shards mix freely with the dataset shards.
+
+### Turn signals
+
+The telemetry block already holds the turn signals (`truck_b`, bool zone at offset 1500), so no format change was needed and older recordings have them too. `prepare.py` writes them to every `.npz`:
+
+| Array | Offset | Content |
+|---|---|---|
+| `blinker_left`, `blinker_right` | 1578, 1579 | turn signal lever (`blinkerLeftActive` / `blinkerRightActive`): stays `True` the whole time the signal is on, it does not flash |
+| `hazard` | 1588 | hazard lights (`lightsHazard`) |
+
+The flashing lamps themselves (`blinkerLeftOn` / `blinkerRightOn`, 1580/1581) are left out: they flash on and off and say nothing more than the lever.
 
 ## 360° panorama (`prepare.py --pano`)
 
