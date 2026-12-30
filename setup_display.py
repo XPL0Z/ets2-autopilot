@@ -4,6 +4,9 @@ driver, and place, turn on or turn off the virtual screen. Windows only, standar
 The virtual screen comes from Virtual Display Driver (https://github.com/VirtualDrivers/
 Virtual-Display-Driver, device Root\\MttVDD). For recording it must have the same size as the real
 screen, sit right of it, and the real screen must stay the primary one (the game opens there).
+The game window is one rectangle over both, so nothing may sit between them: on a PC with several
+screens, the ones right of the primary screen move further right while the virtual screen is on,
+and come back when it is turned off.
 """
 
 import ctypes
@@ -105,8 +108,38 @@ def real_and_virtual(ds: list[Display] | None = None) -> tuple[Display | None, D
     ds = displays() if ds is None else ds
     reals = [d for d in ds if d.attached and not d.virtual]
     real = next((d for d in reals if d.primary), reals[0] if reals else None)
-    virt = next((d for d in ds if d.virtual), None)
+    virts = [d for d in ds if d.virtual]  # the driver can expose several outputs: prefer one in use
+    virt = next((d for d in virts if d.attached), next((d for d in virts if d.modes), virts[0] if virts else None))
     return real, virt
+
+
+def _overlap(a: tuple, b: tuple) -> bool:
+    """True when two (left, top, width, height) rectangles share some area."""
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def make_room(real: Display, others: list[Display]) -> dict[str, tuple[int, int]]:
+    """Positions of the other screens, relative to the real one, that leave its right side free for
+    the virtual screen. When a screen is in the way, everything right of the real screen moves by the
+    same distance, so those screens keep their arrangement. Screens left, above or below stay put."""
+    w, h = real.width, real.height
+    pos = {d.name: (d.left - real.left, d.top - real.top) for d in others}
+    blockers = [pos[d.name][0] for d in others if _overlap((*pos[d.name], d.width, d.height), (w, 0, w, h))]
+    if blockers:
+        shift = 2 * w - min(blockers)
+        pos = {name: (x + shift if x >= w else x, y) for name, (x, y) in pos.items()}
+    return pos
+
+
+def close_gap(virt: Display, others: list[Display]) -> dict[str, tuple[int, int]]:
+    """New positions of the screens right of the virtual one once it is off: back by its width. Empty
+    when there are none, or when they would land on another screen (they did not come from there)."""
+    moved = [d for d in others if d.left >= virt.right]
+    pos = {d.name: (d.left - virt.width, d.top) for d in moved}
+    if any(_overlap((*pos[d.name], d.width, d.height), (o.left, o.top, o.width, o.height))
+           for d in moved for o in others if o.name not in pos):
+        return {}
+    return pos
 
 
 def _change(d: Display, fields: int, x=0, y=0, w=0, h=0, flags=0):
@@ -124,8 +157,9 @@ def _apply():
 
 def place_virtual() -> str:
     """Turn the virtual screen on if needed, give it the real screen's size and put it right of the
-    real screen, which becomes (or stays) the primary one."""
-    real, virt = real_and_virtual()
+    real screen, which becomes (or stays) the primary one. Screens in the way move further right."""
+    ds = displays()
+    real, virt = real_and_virtual(ds)
     if virt is None:
         raise DisplayError("Virtual Display Driver is not installed")
     if real is None:
@@ -133,22 +167,38 @@ def place_virtual() -> str:
     size = (real.width, real.height)
     if size not in virt.modes:
         raise DisplayError(f"the virtual screen has no {size[0]}x{size[1]} mode")
-    # positions are relative to the primary screen, so set the real one first at (0, 0)
+    others = [d for d in ds if d.attached and d.name not in (real.name, virt.name)]
+    room = make_room(real, others)
+    pushed = [d for d in others if room[d.name][0] != d.left - real.left]
+    # positions are relative to the primary screen, so set the real one first at (0, 0). Every other
+    # screen gets its place too: Windows would otherwise resolve overlaps its own way
     _change(real, DM_POSITION, 0, 0, flags=CDS_SET_PRIMARY)
+    for d in others:
+        if room[d.name] != (d.left, d.top):
+            _change(d, DM_POSITION, *room[d.name])
     _change(virt, DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT, real.width, 0, *size)
     _apply()
     real2, virt2 = real_and_virtual()
     if not (virt2 and virt2.attached and (virt2.left, virt2.top, virt2.width, virt2.height) == (real2.right, real2.top, *size)):
         raise DisplayError("the virtual screen did not move: place it in Settings > System > Display")
-    return f"virtual screen on, {size[0]}x{size[1]}, right of the {real2.adapter} screen"
+    return f"virtual screen on, {size[0]}x{size[1]}, right of the {real2.adapter} screen" + \
+        (f" ({len(pushed)} other screen(s) moved further right until it is turned off)" if pushed else "")
 
 
 def turn_off_virtual() -> str:
-    """Detach the virtual screen from the desktop (the driver stays installed)."""
-    _, virt = real_and_virtual()
+    """Detach the virtual screen from the desktop (the driver stays installed), and bring back the
+    screens that place_virtual() moved further right."""
+    ds = displays()
+    real, virt = real_and_virtual(ds)
     if virt is None or not virt.attached:
         return "virtual screen already off"
     _change(virt, DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT, 0, 0, 0, 0)
+    if real and real.primary and (virt.left, virt.top) == (real.right, real.top):
+        others = [d for d in ds if d.attached and d.name not in (real.name, virt.name)]
+        back = close_gap(virt, others)
+        for d in others:
+            if d.name in back:
+                _change(d, DM_POSITION, *back[d.name])
     _apply()
     return "virtual screen off"
 
