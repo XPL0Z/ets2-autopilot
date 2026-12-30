@@ -41,10 +41,12 @@ From a terminal: `python setup.py --check` prints the checks, `--fix all` (or `-
 
 Any 16:9 main screen works: the virtual screen gets the same size, and the game window and `layout.json` follow (for example 5120×1440 and 1280×720 views on a 2560×1440 screen). The steps below describe the 1920×1080 case.
 
+**Several screens:** the game uses the primary screen, and the virtual one must touch its right side. If another screen is already there, `setup.py` moves it (and those beyond it) further right while the virtual screen is on, and "Turn off" or "Back to normal play" brings it back. Meanwhile the mouse crosses the invisible virtual screen on its way to that screen. Screens on the left, above or below do not move.
+
 1. **Telemetry plugin.** Install [`scs-telemetry.dll`](https://github.com/RenCloud/scs-sdk-plugin) (revision 12) into `<ETS2>\bin\win_x64\plugins\`.
 2. **Python packages.** `pip install mss opencv-python numpy`, plus `pip install zstandard` on Python 3.13 or older (3.14 has `compression.zstd` built in).
 3. **ffmpeg** (recommended, gives H.264 like the dataset): `winget install Gyan.FFmpeg`. Without it, videos fall back to OpenCV `mp4v`.
-4. **Virtual monitor.** Install [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (its `Community Scripts/silent-install.ps1` works from an admin PowerShell). In Windows display settings, choose **Extend**, set the virtual screen to **1920×1080** and place it **to the right** of the main screen. `Win+P` → *PC screen only* turns it off again.
+4. **Virtual monitor.** Install [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (its `Community Scripts/silent-install.ps1` works from an admin PowerShell). In Windows display settings, choose **Extend**, set the virtual screen to **1920×1080** and place it **to the right** of the main screen, touching it with the tops aligned (drag any other screen on that side further right). `Win+P` → *PC screen only* turns it off again.
 5. **Game settings.** With the game closed, set these in `Documents\Euro Truck Simulator 2\config.cfg`:
    ```
    uset r_multimon_mode "4"
