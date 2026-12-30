@@ -93,7 +93,7 @@ The easiest way is the setup window: `python setup.py`, click **Fix all** once, 
 
 ```bat
 python record.py --check --layout layout.json   :: check where each view lands
-python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
+python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits, F11 undoes the last minute
 ```
 
 The quick start, the full setup (virtual monitor, game settings, view configuration) and the output format are in [docs/recording.md](docs/recording.md).

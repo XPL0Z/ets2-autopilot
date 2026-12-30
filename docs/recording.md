@@ -58,13 +58,13 @@ Any 16:9 main screen works: the virtual screen gets the same size, and the game 
 
 ## Recording
 
-**The easy way:** in the `python setup.py` window, click **Start recording**. The "Recording" box shows whether a session is being recorded and for how long, whether the game is paused, how many sessions were kept or dropped (and why), and the size of the current `.tar`. F9 and F10 keep working while you drive, the "Lane assist is ON" box is saved with the sessions, and "Open recordings folder" opens `recordings\`. Closing the window saves the current session first. While recording, the window stops moving the screens and `layout.json` around (the recorder keeps the game window in place itself).
+**The easy way:** in the `python setup.py` window, click **Start recording**. The "Recording" box shows whether a session is being recorded and for how long, whether the game is paused, how many sessions were kept or dropped (and why), and the size of the current `.tar`. F9, F10 and F11 keep working while you drive, the "Lane assist is ON" box is saved with the sessions, and "Open recordings folder" opens `recordings\`. Closing the window saves the current session first. While recording, the window stops moving the screens and `layout.json` around (the recorder keeps the game window in place itself).
 
 Or from a terminal **on the Windows desktop** (over SSH the capture is black):
 
 ```bat
 python record.py --check --layout layout.json   :: saves check_layout.jpg with every view outlined
-python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits
+python record.py --layout layout.json           :: F9 starts/stops recording, F10 quits, F11 undoes the last minute
 python record.py --layout layout.json --seconds 60   :: records 60 s without hotkeys
 ```
 
@@ -75,6 +75,7 @@ python record.py --layout layout.json --seconds 60   :: records 60 s without hot
 - **Set a GPS route** when you can: the distance and time left on the route are recorded.
 - Steer with a **gamepad or a wheel**. Keyboard steering jumps straight between 0 and ±1, which makes step-shaped labels, so it is not recorded. The raw steering input in the telemetry (`truck.input.steering`, `userSteer`) tells them apart: a jump 0 ↔ ±1 (or +1 ↔ −1) within one tick is a key press and cuts the session at once; 3 values between 0 and 1 within 3 s mean a stick or wheel and recording resumes. At start, nothing is recorded until the stick or wheel moves. A very fast flick of a gamepad stick can look like a key press: recording then pauses until the stick moves again.
 - A session is cut when the game pauses, when telemetry is lost, when you steer with the keyboard, after 90 s, or when the game window has to be moved back in place. Sessions shorter than 15 s are dropped.
+- **F11 after a crash** (or any bad driving) throws away the last 60 s of recording (`--undo-seconds` to change it): the current session, and the sessions already written to the `.tar` during that minute. A session that started earlier is shortened, and kept if it still lasts 15 s. Recording then stops: press F9 once the truck is back on the road.
 - Shards go to `recordings\ets2-own-<date>-NNNNNN.tar` (about 1 GB each).
 
 ## Sharing your recordings

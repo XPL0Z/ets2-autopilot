@@ -17,7 +17,7 @@ open, it also keeps in place what depends on the screens (a screen plugged or un
 shrinking its window at startup): the virtual screen's size and place, layout.json and the game
 window. It never turns the virtual screen on and never edits the game files on its own.
 
-Its "Recording" box runs record.py's Recorder in the background: a start/stop button (F9/F10 keep
+Its "Recording" box runs record.py's Recorder in the background: a start/stop button (F9/F10/F11 keep
 working in game), the live state (recording, session length, game paused or not, sessions kept and
 dropped, current .tar size), the session events, the lane assist flag and the recordings folder.
 Sessions go to recordings/ next to this file. Closing the window saves the current session first.
@@ -668,7 +668,7 @@ def run_ui():
     bar = ttk.Frame(root)  # buttons at the bottom, packed last
     summary = ttk.Label(bar)
 
-    # --- recording: record.Recorder in a background thread, F9/F10 still work in game
+    # --- recording: record.Recorder in a background thread, F9/F10/F11 still work in game
     recbox = ttk.LabelFrame(root, text="Recording")
     recbox.pack(fill="x", **pad)
     recbox.columnconfigure(0, weight=1)
@@ -680,7 +680,8 @@ def run_ui():
     rec_info.grid(row=1, column=0, columnspan=3, sticky="w", padx=10)
     ttk.Label(recbox, wraplength=780, text="Drive in the interior camera (key 1), with a gamepad or a wheel: "
               "keyboard steering pauses the recording. In game, F9 starts and stops the recording: press it "
-              "BEFORE switching to another camera. F10 ends the recorder.").grid(
+              "BEFORE switching to another camera. F10 ends the recorder. After a crash, F11 throws away the "
+              "last minute and stops the recording.").grid(
         row=2, column=0, columnspan=3, sticky="w", padx=10, pady=(4, 0))
     lane_var = tk.BooleanVar(value=False)
     ttk.Checkbutton(recbox, variable=lane_var, text="Lane assist is ON (saved with the sessions; keep it off)").grid(
